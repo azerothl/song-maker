@@ -1,5 +1,6 @@
 import { INTERNAL_PPQ, type ScoreDocument, type ScoreVoice } from "@song-maker/score-engine";
-import type { MixDoc, MixTrack } from "./types";
+import type { MixDoc, MixTrack, ProjectDoc } from "./types";
+import { ensureMixArrangement } from "./musicalTime";
 import { scoreSecondsToTicks, scoreTicksToSeconds } from "./scoreTiming";
 import { resolveClipStretchRatio } from "@song-maker/mix-production";
 
@@ -49,6 +50,21 @@ export type StudioAssistantMidiAction = {
 };
 
 export type StudioAssistantIntent = "beat" | "piano" | "mix" | "unknown";
+
+export function emptyStudioMix(project: Pick<ProjectDoc, "id" | "sampleRate" | "tempoBpm" | "meter">): MixDoc {
+  return ensureMixArrangement({
+    schema: "songmaker.mix",
+    schemaVersion: 1,
+    id: `midi-${project.id}`,
+    separationId: "",
+    sampleRate: project.sampleRate,
+    masterGainDb: 0,
+    peakCeilingDb: -1,
+    tracks: [],
+    vst3MasterInsert: null,
+    markers: [],
+  }, project.tempoBpm, project.meter);
+}
 
 export function describeAssistantMixChanges(before: MixDoc, after: MixDoc, locale: "fr" | "en"): string {
   const number = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });

@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import type { PortablePackagePlan } from "./projectPackage";
 import type { ProfilesState, ProfileSummary } from "./profilesTypes";
 import type { UserLibrary } from "./userLibrary";
@@ -89,8 +89,10 @@ export const api = {
   vst3SpikeAttach: (projectId: string, trackId: string, path: string) =>
     invoke<MixDoc>("vst3_spike_attach", { projectId, trackId, path }),
   vst3ListPlugins: () => invoke<Vst3CatalogEntry[]>("vst3_list_plugins"),
-  vst3ListEffectPlugins: () =>
-    invoke<Vst3CatalogEntry[]>("vst3_list_effect_plugins"),
+  vst3ListEffectPlugins: (onEffect: (entry: Vst3CatalogEntry) => void) =>
+    invoke<Vst3CatalogEntry[]>("vst3_list_effect_plugins", {
+      onEffect: new Channel(onEffect),
+    }),
   vst3PluginParameters: (
     path: string,
     parameters: Record<string, number> = {},
@@ -478,7 +480,7 @@ export const api = {
     invoke<StudioAssistantHistory>("load_studio_assistant_history", { id }),
   saveStudioAssistantHistory: (id: string, history: StudioAssistantHistory) =>
     invoke<void>("save_studio_assistant_history", { id, history }),
-  applyStudioAssistantState: (id: string, expectedMix: MixDoc, expectedScore: unknown, mix: MixDoc, score: unknown, undo = false) =>
+  applyStudioAssistantState: (id: string, expectedMix: MixDoc | null, expectedScore: unknown, mix: MixDoc, score: unknown, undo = false) =>
     invoke<{ project: ProjectDoc; mix: MixDoc; score: import("./score").ScoreDocument | null }>(
       "apply_studio_assistant_state", { id, expectedMix, expectedScore, mix, score, undo }),
   loadProductionOverlayDisk: (id: string, mixId: string) =>

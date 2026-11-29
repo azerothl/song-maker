@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { api } from "../../lib/api";
 import type {
   MixDoc,
@@ -15,28 +15,42 @@ type Props = {
   onMixChange: (mix: MixDoc) => void;
 };
 
-let effectCatalogCache: Vst3CatalogEntry[] | null = null;
-let effectCatalogPromise: Promise<Vst3CatalogEntry[]> | null = null;
+type EffectCatalog = {
+  entries: Vst3CatalogEntry[];
+  status: "idle" | "loading" | "ready" | "error";
+  error?: string;
+};
 
-function loadEffectCatalog(force = false): Promise<Vst3CatalogEntry[]> {
-  if (force) {
-    effectCatalogCache = null;
-    effectCatalogPromise = null;
+let effectCatalog: EffectCatalog = { entries: [], status: "idle" };
+const catalogListeners = new Set<() => void>();
+const getEffectCatalog = () => effectCatalog;
+
+function subscribeToCatalog(listener: () => void) {
+  catalogListeners.add(listener);
+  return () => { catalogListeners.delete(listener); };
+}
+
+function setEffectCatalog(next: EffectCatalog) {
+  effectCatalog = next;
+  for (const listener of catalogListeners) listener();
+}
+
+async function scanEffectCatalog() {
+  if (effectCatalog.status === "loading") return;
+  setEffectCatalog({ entries: [], status: "loading" });
+  try {
+    const entries = await api.vst3ListEffectPlugins((entry) => {
+      if (effectCatalog.status !== "loading") return;
+      setEffectCatalog({ entries: [...effectCatalog.entries, entry], status: "loading" });
+    });
+    setEffectCatalog({ entries, status: "ready" });
+  } catch (reason) {
+    setEffectCatalog({
+      entries: effectCatalog.entries,
+      status: "error",
+      error: reason instanceof Error ? reason.message : String(reason),
+    });
   }
-  if (effectCatalogCache) return Promise.resolve(effectCatalogCache);
-  if (!effectCatalogPromise) {
-    effectCatalogPromise = api
-      .vst3ListEffectPlugins()
-      .then((catalog) => {
-        effectCatalogCache = catalog;
-        return catalog;
-      })
-      .catch((reason) => {
-        effectCatalogPromise = null;
-        throw reason;
-      });
-  }
-  return effectCatalogPromise;
 }
 
 function replaceTrackEffects(
@@ -67,8 +81,8 @@ export function ProductionTrackVst3Chain({
   active,
   onMixChange,
 }: Props) {
-  const [catalog, setCatalog] = useState<Vst3CatalogEntry[] | null>(null);
-  const [loadingCatalog, setLoadingCatalog] = useState(false);
+  const catalog = useSyncExternalStore(subscribeToCatalog, getEffectCatalog);
+  const loadingCatalog = catalog.status === "loading";
   const [loadingPlugin, setLoadingPlugin] = useState(false);
   const [openingEditor, setOpeningEditor] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -93,25 +107,9 @@ export function ProductionTrackVst3Chain({
     ? descriptionById[selectedPlugin.id]
     : undefined;
 
-  const scan = async (force = false) => {
-    if (loadingCatalog) return;
-    setLoadingCatalog(true);
-    setError(null);
-    try {
-      setCatalog(await loadEffectCatalog(force));
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setLoadingCatalog(false);
-    }
-  };
-
   useEffect(() => {
-    if (!active || catalog !== null) return;
-    void scan();
-    // The catalogue is intentionally scanned once while this tab is open.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, catalog]);
+    if (active && catalog.status === "idle") void scanEffectCatalog();
+  }, [active, catalog.status]);
 
   useEffect(() => {
     if (!active || !selectedPlugin || descriptionById[selectedPlugin.id]) return;
@@ -226,7 +224,7 @@ export function ProductionTrackVst3Chain({
           className="btn"
           type="button"
           disabled={loadingCatalog}
-          onClick={() => void scan(true)}
+          onClick={() => void scanEffectCatalog()}
         >
           {t(loadingCatalog ? "production.vst3.scanning" : "production.vst3.scan")}
         </button>
@@ -238,23 +236,26 @@ export function ProductionTrackVst3Chain({
         <p>{t("production.track.vst3.catalogHint")}</p>
       </div>
 
-      {catalog === null ? (
+      {loadingCatalog && (
         <p className="hint" role="status">{t("production.vst3.scanning")}</p>
-      ) : catalog.length === 0 ? (
+      )}
+      {catalog.error && <p role="alert">{catalog.error}</p>}
+      {catalog.status === "ready" && catalog.entries.length === 0 && (
         <p className="hint">{t("production.vst3.noPlugins")}</p>
-      ) : (
+      )}
+      {catalog.entries.length > 0 && (
         <label className="production-track-vst3-add">
           {t("production.track.vst3.add")}
           <select
             value=""
             disabled={loadingPlugin}
             onChange={(event) => {
-              const plugin = catalog.find((item) => item.path === event.target.value);
+              const plugin = catalog.entries.find((item) => item.path === event.target.value);
               if (plugin) void addEffect(plugin);
             }}
           >
             <option value="">{t("production.vst3.choose")}</option>
-            {catalog.map((plugin) => (
+            {catalog.entries.map((plugin) => (
               <option key={plugin.path} value={plugin.path}>{plugin.name}</option>
             ))}
           </select>
