@@ -12,7 +12,7 @@ Issues [#93](https://github.com/azerothl/song-maker/issues/93) (v1 WebView), [#3
 | Latence native | Estimation `2 × (buffer / sampleRate)` — **pas** une mesure boucle haut-parleur → micro. |
 | WASAPI exclusif | Disponible pour les périphériques reconnus par WASAPI et acceptant un format PCM compatible. Aucun repli silencieux : les erreurs invitent à repasser en mode partagé. |
 | ASIO | **Non livré** (pas de SDK Steinberg dans le dépôt). |
-| Monitoring natif | Coupé en v1 (pas de graphe duplex matériel). Monitoring optionnel seulement sur le repli WebView. |
+| Retour d’écoute | Sous Windows, en WASAPI partagé, l’entrée peut passer par les effets VST3 d’une piste choisie. La prise est enregistrée sans ces effets. Le retour logiciel est désactivé en WASAPI exclusif. Le repli WebView propose aussi un retour d’écoute optionnel. |
 | Prises / punch / comping | Punch-in `startMs` dès la finalisation (1 ou N prises). Aimantation grille mix. Session `.wav` (natif) ou `.webm` (WebView). Comping v1 inchangé (inspecteur). |
 
 ## Limites
@@ -21,8 +21,14 @@ Issues [#93](https://github.com/azerothl/song-maker/issues/93) (v1 WebView), [#3
 - Le délai présenté reste une estimation liée au tampon actif, pas une mesure matérielle aller-retour. Pas de validation de latence revendiquée sans boucle entrée-sortie mesurée.
 - Linux : ALSA (souvent via PipeWire). JACK dédié non branché. Preuve cloud Linux = énumération + WAV de test, pas une interface audio studio.
 - macOS : Core Audio ; **non mesuré** ici (comme le MIDI matériel).
-- Punch : pas de monitoring mix pendant l’enregistrement natif ; pas de punch hardware (ASIO footswitch). Preuve Windows native hors CI cloud.
+- Punch : le retour VST3 en mode partagé ne mesure ni la latence ni la précision du placement de la prise. Le punch par pédale ASIO reste indisponible. Voir les [essais Windows du Studio](studio-vst3-assistant-454-455.md).
+
+## Validation sur une interface audio Windows
+
+- Pour les mesures, utiliser une boucle filaire entre une sortie ligne et une entrée ligne, avec le retour d’écoute logiciel et matériel désactivé. Noter la version de Song Maker, le modèle de l’interface, les canaux choisis, le mode WASAPI, la fréquence et les tailles de tampon. Conserver le signal source et la prise en WAV.
+- Pour [#330](https://github.com/azerothl/song-maker/issues/330), relever le délai aller-retour avec un outil de mesure qui émet et enregistre des impulsions sur cette boucle et calcule leur décalage en échantillons. Indiquer l’outil et le mode de capture employés. L’estimation affichée par Song Maker et une mesure faite avec un autre mode ne prouvent pas la latence de sa capture en mode exclusif.
+- Pour [#342](https://github.com/azerothl/song-maker/issues/342), placer dans le Studio une source avec plusieurs impulsions à des positions connues, dont certaines à l’intérieur d’une fenêtre de punch. Faire au moins deux prises sur la même fenêtre. Sauvegarder et rouvrir le projet, puis vérifier le point de départ du clip, la durée et le basculement entre les prises. Comparer la position des impulsions entre la source et chaque prise. L’écart constaté inclut les délais du matériel et du transport ; le rapport de mesure doit le distinguer du point de départ du clip.
 
 ## Hors périmètre
 
-Hôte VST3, monitoring DSP externe, driver ASIO.
+Monitoring DSP externe, pilote ASIO.

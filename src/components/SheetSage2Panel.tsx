@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
   REINTERPRETATION_DISCLAIMER_FR,
@@ -7,21 +7,21 @@ import {
   createSheetsageTranscriber,
   defaultSheetsageProbe,
   type LiveSheetsageRunner,
-  type SheetsageAudioSource,
   type SheetsageProgress,
   type SheetsageRuntimeProbe,
   type SheetsageTranscribeResult,
 } from "@song-maker/sheetsage";
-import type { FormInput, InstallProgress, MixDoc } from "../lib/types";
+import type { FormInput, InstallProgress, PlaybackSources } from "../lib/types";
 import { api } from "../lib/api";
 import { isTauriRuntime, runtimeApi } from "../lib/runtimeHost";
+import { scoreRepriseSources } from "../lib/scoreRepriseSources";
 import { profileLocale, t } from "../ui/i18n";
 import { AbcStaffView } from "./AbcStaffView";
 
 export type SheetSage2PanelProps = {
   projectId: string;
   form: FormInput;
-  mix: MixDoc | null;
+  playbackSources: PlaybackSources | null;
   busy: boolean;
   hideTitle?: boolean;
   onConfirmGenerate: (confirmedAbc: string, cot: "melody" | "full") => void | Promise<void>;
@@ -35,8 +35,6 @@ export type SheetSage2PanelProps = {
   onOpenScoreDraft?: (abc: string, meta: { mode: "melody" | "full" }) => void | Promise<void>;
 };
 
-type SourceChoice = "mixdown" | string;
-
 type SheetsageInstallInfo = {
   bytes: number;
 };
@@ -48,7 +46,7 @@ type SheetsageInstallInfo = {
 export function SheetSage2Panel({
   projectId,
   form,
-  mix,
+  playbackSources,
   busy,
   hideTitle = false,
   onConfirmGenerate,
@@ -58,7 +56,8 @@ export function SheetSage2Panel({
   onOpenScoreDraft,
 }: SheetSage2PanelProps) {
   const [licenseAccepted, setLicenseAccepted] = useState(false);
-  const [sourceChoice, setSourceChoice] = useState<SourceChoice>("mixdown");
+  const [sourceChoice, setSourceChoice] = useState("mixdown");
+  const sourceHintId = useId();
   const [mode, setMode] = useState<"melody" | "full">("melody");
   const [nVoices, setNVoices] = useState(2);
   const [progress, setProgress] = useState<SheetsageProgress | null>(null);
@@ -227,36 +226,12 @@ export function SheetSage2Panel({
     };
   }, [projectId]);
 
-  const sources: SheetsageAudioSource[] = useMemo(() => {
-    const list: SheetsageAudioSource[] = [
-      {
-        kind: "mixdown",
-        id: "mixdown",
-        label: t("sheetsage.source.mixdown"),
-        path: null,
-      },
-    ];
-    if (mix) {
-      for (const tr of mix.tracks) {
-        const clip = tr.clips[0];
-        list.push({
-          kind: "user_track",
-          id: tr.id,
-          label: `${tr.name}${tr.aiSeparated ? "" : " · user"}`,
-          path: clip?.sourcePath ?? null,
-          durationMs: clip?.durationMs ?? null,
-        });
-      }
-    }
-    return list;
-  }, [mix]);
-
-  const selectedSource: SheetsageAudioSource =
-    sources.find((s) =>
-      sourceChoice === "mixdown"
-        ? s.kind === "mixdown"
-        : s.id === sourceChoice,
-    ) ?? sources[0]!;
+  const sources = scoreRepriseSources(playbackSources);
+  const selectedSource = sources.find((source) => source.id === sourceChoice);
+  const sourceHint = sources.length === 0
+    ? t("sheetsage.source.empty")
+    : !selectedSource ? t("sheetsage.source.choose") : null;
+  const canTranscribe = Boolean(selectedSource) && readiness.canAttemptTranscribe && !installing;
 
   const onInstallWeights = async () => {
     if (!isTauriRuntime()) {
@@ -300,6 +275,7 @@ export function SheetSage2Panel({
   };
 
   const onTranscribe = async () => {
+    if (!selectedSource || !canTranscribe || busy || transcribing) return;
     setTranscribing(true);
     setNotice(null);
     setNoticeDetails(null);
@@ -327,9 +303,15 @@ export function SheetSage2Panel({
         license_not_accepted: "sheetsage.result.license",
         missing_runtime: "sheetsage.result.runtime",
       } satisfies Record<SheetsageTranscribeResult["status"], string>;
-      setNotice(t(resultMessageKey[result.status] as Parameters<typeof t>[0]));
+      const problem = result.status === "failed"
+        ? result.warnings.find((warning) =>
+          warning === "mixdown_export_failed" || warning === "missing_audio_path" || warning === "invalid_audio")
+        : undefined;
+      setNotice(problem === "mixdown_export_failed"
+        ? t("sheetsage.error.audioPreparation")
+        : problem ? t("sheetsage.error.audioMissing") : t(resultMessageKey[result.status] as Parameters<typeof t>[0]));
       setNoticeDetails(
-        result.status === "ok" || result.status === "cancelled"
+        result.status === "ok" || result.status === "cancelled" || (problem && problem !== "invalid_audio")
           ? null
           : result.messageFr,
       );
@@ -390,8 +372,6 @@ export function SheetSage2Panel({
     isTauriRuntime() &&
     licenseAccepted &&
     readiness.status === "missing_weights";
-  const canTranscribe =
-    licenseAccepted && readiness.canAttemptTranscribe && !installing;
   const locale = profileLocale();
   const bytesLabel = installInfo
     ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(installInfo.bytes / 1e9)} ${locale === "en" ? "GB" : "Go"}`
@@ -477,21 +457,21 @@ export function SheetSage2Panel({
       <label className="invariant-level">
         {t("sheetsage.source")}
         <select
-          value={sourceChoice}
+          value={selectedSource?.id ?? ""}
+          disabled={sources.length === 0 || transcribing}
+          aria-describedby={sourceHint ? sourceHintId : undefined}
           onChange={(e) => {
             setSourceChoice(e.target.value);
             setConfirmed(false);
           }}
         >
-          <option value="mixdown">{t("sheetsage.source.mixdown")}</option>
-          {mix?.tracks.map((tr) => (
-            <option key={tr.id} value={tr.id}>
-              {tr.name}
-              {tr.aiSeparated ? "" : ` (${t("sheetsage.source.userTrack")})`}
-            </option>
+          {!selectedSource && <option value="" disabled>{t("sheetsage.source.choose")}</option>}
+          {sources.map((source) => (
+            <option key={source.id} value={source.id}>{source.label}</option>
           ))}
         </select>
       </label>
+      {sourceHint && <p className="hint" id={sourceHintId} role="status">{sourceHint}</p>}
 
       <label className="invariant-level">
         {t("sheetsage.mode")}
@@ -529,6 +509,7 @@ export function SheetSage2Panel({
           type="button"
           className="btn"
           disabled={busy || transcribing || !canTranscribe}
+          aria-describedby={sourceHint ? sourceHintId : undefined}
           onClick={() => void onTranscribe()}
         >
           {transcribing ? t("sheetsage.transcribing") : t("sheetsage.transcribe")}
