@@ -225,23 +225,27 @@ pub fn vst3_list_plugins() -> Result<Vec<Vst3CatalogEntry>, String> {
 /// Return only inspectable VST3 audio effects. Instruments and generators are deliberately
 /// excluded so they cannot be mistaken for inserts in the track mixer.
 #[tauri::command]
-pub async fn vst3_list_effect_plugins() -> Result<Vec<Vst3CatalogEntry>, String> {
-    tauri::async_runtime::spawn_blocking(list_effect_plugins)
+pub async fn vst3_list_effect_plugins(
+    on_effect: tauri::ipc::Channel<Vst3CatalogEntry>,
+) -> Result<Vec<Vst3CatalogEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || list_effect_plugins(on_effect))
         .await
         .map_err(|error| error.to_string())?
 }
 
-fn list_effect_plugins() -> Result<Vec<Vst3CatalogEntry>, String> {
+fn list_effect_plugins(
+    on_effect: tauri::ipc::Channel<Vst3CatalogEntry>,
+) -> Result<Vec<Vst3CatalogEntry>, String> {
     #[cfg(not(windows))]
     {
+        let _ = on_effect;
         Err("L’hôte VST3 est actuellement disponible dans la version Windows.".into())
     }
 
     #[cfg(windows)]
     {
-        let mut plugins = vst3_list_plugins()?;
         let mut effects = Vec::new();
-        for plugin in plugins.drain(..) {
+        for plugin in vst3_list_plugins()? {
             let Ok(description) = plugin_parameters(plugin.path.clone(), BTreeMap::new(), None)
             else {
                 continue;
@@ -252,6 +256,7 @@ fn list_effect_plugins() -> Result<Vec<Vst3CatalogEntry>, String> {
                 && !category.contains("instrument")
                 && !category.contains("generator")
             {
+                let _ = on_effect.send(plugin.clone());
                 effects.push(plugin);
             }
         }

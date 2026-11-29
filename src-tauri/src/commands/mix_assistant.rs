@@ -177,7 +177,7 @@ pub struct AssistantStateResult {
 #[tauri::command]
 pub fn apply_studio_assistant_state(
     id: String,
-    expected_mix: crate::models::MixDoc,
+    expected_mix: Option<crate::models::MixDoc>,
     expected_score: Option<serde_json::Value>,
     mix: crate::models::MixDoc,
     score: Option<serde_json::Value>,
@@ -191,7 +191,7 @@ pub fn apply_studio_assistant_state(
 
 fn apply_assistant_state_in_folder(
     folder: &std::path::Path,
-    expected_mix: crate::models::MixDoc,
+    expected_mix: Option<crate::models::MixDoc>,
     expected_score: Option<serde_json::Value>,
     mut mix: crate::models::MixDoc,
     mut score: Option<serde_json::Value>,
@@ -199,14 +199,25 @@ fn apply_assistant_state_in_folder(
 ) -> Result<AssistantStateResult, String> {
     use crate::paths::{atomic_write_json, ensure_dir, next_folder_id, now_iso};
     let mut project = crate::library::load_project(folder)?;
-    let current_mix: crate::models::MixDoc = serde_json::from_str(
-        &std::fs::read_to_string(folder.join("mixes").join(format!(
-            "{}.json",
-            project.active_mix_id.as_ref().ok_or("Aucun mix actif.")?
-        )))
-        .map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| error.to_string())?;
+    let stale_error = || "Le projet a changé depuis l’aperçu de l’assistant.".to_string();
+    let current_mix: crate::models::MixDoc = match (&project.active_mix_id, expected_mix) {
+        (Some(id), Some(expected)) => {
+            let text = std::fs::read_to_string(folder.join("mixes").join(format!("{id}.json")))
+                .map_err(|error| error.to_string())?;
+            let current: crate::models::MixDoc =
+                serde_json::from_str(&text).map_err(|error| error.to_string())?;
+            if musical_state(serde_json::to_value(&current).map_err(|error| error.to_string())?)
+                != musical_state(
+                    serde_json::to_value(&expected).map_err(|error| error.to_string())?,
+                )
+            {
+                return Err(stale_error());
+            }
+            current
+        }
+        (None, None) => empty_assistant_mix(&project),
+        _ => return Err(stale_error()),
+    };
     let current_score = project
         .active_score_id
         .as_ref()
@@ -217,11 +228,8 @@ fn apply_assistant_state_in_folder(
             serde_json::from_str::<serde_json::Value>(&text).map_err(|error| error.to_string())
         })
         .transpose()?;
-    if musical_state(serde_json::to_value(&current_mix).map_err(|error| error.to_string())?)
-        != musical_state(serde_json::to_value(&expected_mix).map_err(|error| error.to_string())?)
-        || current_score.clone().map(musical_state) != expected_score.map(musical_state)
-    {
-        return Err("Le projet a changé depuis l’aperçu de l’assistant.".into());
+    if current_score.clone().map(musical_state) != expected_score.map(musical_state) {
+        return Err(stale_error());
     }
     validate_assistant_change(&current_mix, current_score.as_ref(), &mix, score.as_ref())?;
     let mut history = read_assistant_history(folder)?;
@@ -246,8 +254,12 @@ fn apply_assistant_state_in_folder(
     ensure_dir(&mixes).map_err(|error| error.to_string())?;
     mix.id = next_folder_id(&mixes, "mix-v")?;
     atomic_write_json(&mixes.join(format!("{}.json", mix.id)), &mix)?;
-    let overlay_path = mixes.join(format!("{}.production.json", current_mix.id));
-    if overlay_path.exists() {
+    if let Some(overlay_path) = project
+        .active_mix_id
+        .as_ref()
+        .map(|id| mixes.join(format!("{id}.production.json")))
+        .filter(|path| path.exists())
+    {
         let overlay: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(overlay_path).map_err(|error| error.to_string())?,
         )
@@ -299,6 +311,28 @@ fn apply_assistant_state_in_folder(
         mix,
         score,
     })
+}
+
+fn empty_assistant_mix(project: &crate::models::ProjectDoc) -> crate::models::MixDoc {
+    let mut mix = crate::mix::empty_mix(&format!("midi-{}", project.id));
+    mix.sample_rate = project.sample_rate;
+    // Store the same initial grid the Studio displays, so opening the timeline
+    // after applying a proposal does not change the saved arrangement.
+    mix.tempo_map.push(crate::models::MixTempoEvent {
+        start_ms: 0,
+        quarter_bpm: project.tempo_bpm.filter(|bpm| *bpm > 0).unwrap_or(120),
+    });
+    let (numerator, denominator) = project
+        .meter
+        .as_ref()
+        .map(|meter| (u32::from(meter.numerator), u32::from(meter.denominator)))
+        .unwrap_or((4, 4));
+    mix.time_signatures.push(crate::models::MixMeterEvent {
+        start_ms: 0,
+        numerator,
+        denominator,
+    });
+    mix
 }
 
 fn validate_assistant_change(
@@ -979,32 +1013,52 @@ mod tests {
     fn assistant_commit_keeps_mix_score_and_undo_together_and_preserves_them_on_failure() {
         let folder =
             std::env::temp_dir().join(format!("song-maker-assistant-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(folder.join("mixes")).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
         let project: crate::models::ProjectDoc = serde_json::from_value(json!({
             "schema":"songmaker.project", "schemaVersion":1, "id":"test", "title":"Test",
             "createdAt":"2026-10-13", "updatedAt":"2026-10-13", "sampleRate":48000,
-            "channels":2,"bitDepth":24,"style":"","lyrics":"","cot":"full","activeMixId":"mix-v001"
+            "channels":2,"bitDepth":24,"style":"","lyrics":"","cot":"full"
         }))
         .unwrap();
         crate::library::save_project(&folder, &project).unwrap();
-        let empty = crate::mix::empty_mix("mix-v001");
-        crate::paths::atomic_write_json(&folder.join("mixes/mix-v001.json"), &empty).unwrap();
+        let empty = empty_assistant_mix(&project);
+        let beat_mix = || crate::models::MixDoc {
+            tracks: assistant_mix().tracks,
+            ..empty.clone()
+        };
         let applied = apply_assistant_state_in_folder(
             &folder,
-            empty.clone(),
             None,
-            assistant_mix(),
+            None,
+            beat_mix(),
             Some(assistant_score()),
             false,
         )
         .unwrap();
         assert_eq!(applied.mix.tracks.len(), 1);
+        assert_eq!(
+            applied.project.active_mix_id.as_deref(),
+            Some(applied.mix.id.as_str())
+        );
+        assert_eq!(
+            apply_assistant_state_in_folder(
+                &folder,
+                None,
+                applied.score.clone(),
+                beat_mix(),
+                Some(assistant_score()),
+                false,
+            )
+            .err()
+            .as_deref(),
+            Some("Le projet a changé depuis l’aperçu de l’assistant.")
+        );
         let history = read_assistant_history(&folder).unwrap();
         assert_eq!(history.undo_records.len(), 1);
         assert!(history.undo_records[0].after_mix.is_some());
         let restored = apply_assistant_state_in_folder(
             &folder,
-            applied.mix,
+            Some(applied.mix),
             applied.score,
             empty.clone(),
             None,
@@ -1023,9 +1077,9 @@ mod tests {
         std::fs::create_dir_all(history_version_path(&folder, &next_id)).unwrap();
         let error = apply_assistant_state_in_folder(
             &folder,
-            restored.mix,
+            Some(restored.mix),
             None,
-            assistant_mix(),
+            beat_mix(),
             Some(assistant_score()),
             false,
         );

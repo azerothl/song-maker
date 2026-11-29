@@ -13,7 +13,7 @@ import { generateInstrumentalComparisonTake, generateInstrumentalTake, generateS
 import { createEmptyScoreDocument, importAbcText, prepareAbcForGeneration, type ScoreDocument } from "../lib/score";
 import { buildArrangementMidiConversion } from "../lib/basicPitchExtraction";
 import { renderMidiTrackToPcm } from "../lib/midiConversion";
-import { assistantStateFingerprint } from "../lib/studioAssistant";
+import { assistantStateFingerprint, emptyStudioMix } from "../lib/studioAssistant";
 import { getProductionClipSelection } from "../lib/productionClipSelection";
 import { NoteExtractionDialog } from "../components/NoteExtractionDialog";
 import {
@@ -201,18 +201,9 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
     const midiVoices = scoreDocument.voices.filter((voice) => voice.id.startsWith("midi-"));
     if (!midiVoices.length) return null;
     const base = midiTrackMix ?? mix ?? {
-      schema: "songmaker.mix",
-      schemaVersion: 1,
+      ...emptyStudioMix(project),
       id: project.activeMixId ?? `midi-${project.id}`,
       separationId: project.activeSeparationId ?? "",
-      sampleRate: project.sampleRate,
-      masterGainDb: 0,
-      peakCeilingDb: -1,
-      tracks: [],
-      vst3MasterInsert: null,
-      tempoMap: [],
-      timeSignatures: [],
-      markers: [],
     } satisfies MixDoc;
     const present = new Set(base.tracks.map((track) => track.id));
     const missingMidiTracks = midiVoices
@@ -1203,7 +1194,7 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
   }
 
   async function commitAssistantState(nextMix: MixDoc, nextScore: ScoreDocument | null, undo = false) {
-    if (!project || !displayedMix) throw new Error("Aucun projet actif.");
+    if (!project) throw new Error("Aucun projet actif.");
     const saved = await api.applyStudioAssistantState(project.id, displayedMix, scoreDocument, nextMix, nextScore, undo);
     useAppStore.setState({ project: saved.project, mix: saved.mix, scoreDocument: saved.score });
     setMidiTrackMix(null);

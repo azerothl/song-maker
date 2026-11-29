@@ -11,6 +11,7 @@ import {
   assistantStateFingerprint,
   detectStudioAssistantIntent,
   describeAssistantMixChanges,
+  emptyStudioMix,
   makePianoFollowVoice,
   makeRegularBeatVoice,
   usableMelodyVoices,
@@ -295,14 +296,21 @@ export function StudioAssistantWorkspace({
     setBusy(true);
     try {
       if (intent === "beat") {
-        if (!mix) throw new Error(t("studio.assistant.noChanges"));
-        const name = uniqueMidiTrackName(mix, t("studio.assistant.beatName"));
-        const voice = makeRegularBeatVoice(name, scoreDocument?.timeSignatures[0] ?? { numerator: 4, denominator: 4 });
+        const baseMix = mix ?? emptyStudioMix(project);
+        const name = uniqueMidiTrackName(baseMix, t("studio.assistant.beatName"));
+        const { numerator, denominator } = baseMix.timeSignatures?.[0] ?? project.meter ?? { numerator: 4, denominator: 4 };
+        const base = scoreDocument ?? {
+          ...createEmptyScoreDocument({
+            tempoBpm: baseMix.tempoMap?.[0]?.quarterBpm ?? tempoBpm,
+            branchName: "assistant",
+          }),
+          timeSignatures: [{ tick: 0, numerator, denominator }],
+        };
+        const voice = makeRegularBeatVoice(name, base.timeSignatures[0]);
         const action: StudioAssistantMidiAction = { type: "addMidiTrack", voice };
-        validateStudioAssistantMidiAction(action, mix);
-        const base = scoreDocument ?? createEmptyScoreDocument({ tempoBpm, branchName: "assistant" });
+        validateStudioAssistantMidiAction(action, baseMix);
         const nextScore = withAssistantVoice(base, voice);
-        const nextMix = { ...mix, tracks: [...mix.tracks, midiMixTrack(voice)] };
+        const nextMix = { ...baseMix, tracks: [...baseMix.tracks, midiMixTrack(voice)] };
         setProposal({ kind: "midi", mix: nextMix, score: nextScore, action, explanation: text,
           baseFingerprint: assistantStateFingerprint(mix, scoreDocument) });
         onPreviewMix(nextMix);
@@ -340,7 +348,7 @@ export function StudioAssistantWorkspace({
   };
 
   const applyProposal = async () => {
-    if (!proposal || busy || !mix) return;
+    if (!proposal || busy) return;
     setBusy(true);
     onError(null);
     try {
@@ -352,7 +360,7 @@ export function StudioAssistantWorkspace({
         ? { mix: await onApplyMix(proposal.mix), score: scoreDocument }
         : await onApplyMidi(proposal.mix, proposal.score, proposal.action.voice);
       setUndoRecords(records => [...records, {
-        beforeMix: mix, beforeScore: scoreDocument,
+        beforeMix: mix ?? emptyStudioMix(project), beforeScore: scoreDocument,
         ...(proposal.kind === "midi" ? { addedMidiTrackId: proposal.action.voice.id } : {}),
         afterFingerprint: assistantStateFingerprint(applied.mix, applied.score),
       }].slice(-20));
