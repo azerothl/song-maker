@@ -15,6 +15,7 @@ pub mod basicpitch_cmds;
 pub mod batch_capacity;
 pub mod batch_cmds;
 pub mod capture;
+pub mod clip_separation;
 pub mod generation;
 pub mod jobs;
 pub mod lora_training;

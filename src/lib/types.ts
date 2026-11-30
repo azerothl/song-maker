@@ -111,6 +111,16 @@ export type ClipPassageRequest = {
   alternateStartMs: number;
 };
 
+export type ClipSeparator = "htdemucs" | "bs_roformer";
+
+export type ClipSeparationRequest = Pick<MixClip,
+  "trackId" | "sourceSha256" | "startMs" | "offsetMs" | "durationMs"
+> & {
+  mixId: string;
+  clipId: string;
+  model: ClipSeparator;
+};
+
 export type MixTrack = {
   id: string;
   role: string;

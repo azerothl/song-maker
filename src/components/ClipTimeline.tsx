@@ -41,6 +41,8 @@ import { listTakesInGroup, selectActiveTake } from "../lib/takes";
 import type {
   MixClip,
   ClipPassageRequest,
+  ClipSeparationRequest,
+  ClipSeparator,
   GenerationSummary,
   MixDoc,
   MixMarker,
@@ -94,6 +96,8 @@ type Props = {
   onTranscribeClip?: (track: MixTrack) => void;
   clipActionsBusy?: boolean;
   passage?: ClipPassageOptions;
+  onSeparateClip?: (request: ClipSeparationRequest) => void;
+  clipSeparationStatus?: { clipId: string; message: string } | null;
   mix: MixDoc;
   onChange: (next: MixDoc) => void;
   peaksByTrack?: Record<string, Float32Array>;
@@ -297,12 +301,15 @@ export function ClipTimeline({
   onTranscribeClip,
   clipActionsBusy = false,
   passage,
+  onSeparateClip,
+  clipSeparationStatus,
 }: Props) {
   const mix = useMemo(
     () => ensureMixArrangement(rawMix, projectTempoBpm, projectMeter),
     [rawMix, projectTempoBpm, projectMeter],
   );
   const editor = useMemo(() => createClipEditor(), []);
+  const [clipSeparator, setClipSeparator] = useState<ClipSeparator>("htdemucs");
   const [editToolState, setEditToolState] = useState<ClipEditTool>("select");
   const editTool = editToolProp ?? editToolState;
   const setEditTool = (tool: ClipEditTool) => {
@@ -407,6 +414,12 @@ export function ClipTimeline({
     return track?.clips.find((c) => c.id === selected.clipId) ?? null;
   }, [mix, selected]);
   const selectedTrack = selected ? mix.tracks.find((track) => track.id === selected.trackId) : undefined;
+  const separationCompatible = selectedTrack && selectedClip &&
+    !selectedTrack.locked && selectedTrack.role.toLowerCase() !== "midi" &&
+    selectedClip.takeActive !== false && /\.wav$/i.test(selectedClip.sourcePath) &&
+    selectedClip.durationMs > 0 && selectedClip.offsetMs >= 0 && selectedClip.startMs >= 0 &&
+    (selectedClip.processingEnabled === false || (!selectedClip.followProjectTempo &&
+      (selectedClip.timeStretchRatio ?? 1) === 1 && (selectedClip.pitchSemitones ?? 0) === 0));
   const passageCompatible = selectedTrack && selectedClip &&
     !selectedTrack.locked && !selectedTrack.aiSeparated && selectedTrack.role.toLowerCase() !== "midi" &&
     selectedTrack.clips.length === 1 && selectedClip.takeActive !== false && !selectedClip.takeGroupId &&
@@ -1156,6 +1169,8 @@ export function ClipTimeline({
                   <PlaybackLine currentMs={currentTimeMs} timelineMs={timelineMs} />
                   {voice && noteEndMs > 0 && <button type="button" className="clip-block midi-arrangement-block"
                     aria-label={`${t("production.midi.openPianoRoll")} — ${tr.name} (${voice.notes.length} MIDI)`}
+                    aria-description={onSeparateClip ? t("clipSeparation.midi") : undefined}
+                    title={onSeparateClip ? t("clipSeparation.midi") : undefined}
                     onClick={() => onEditMidiTrack?.(tr.id, tr.name)}
                     style={{ left: 0, width: `${Math.min(100, noteEndMs / timelineMs * 100)}%`, background: withAlpha(color, 0.22), color }}>
                     <svg viewBox="0 0 1000 128" preserveAspectRatio="none" width="100%" height="100%" aria-hidden="true">
@@ -2026,7 +2041,35 @@ export function ClipTimeline({
                 </button>
               )}
           </div>
+          {onSeparateClip && (separationCompatible ? (
+            <div className="clip-inspector-actions">
+              <select
+                aria-label={t("clipSeparation.model")}
+                value={clipSeparator}
+                onChange={(event) => setClipSeparator(event.target.value === "bs_roformer" ? "bs_roformer" : "htdemucs")}
+              >
+                <option value="htdemucs">{t("clipSeparation.htdemucs")}</option>
+                <option value="bs_roformer">{t("clipSeparation.bsRoformer")}</option>
+              </select>
+              <button type="button" className="btn" onClick={() => onSeparateClip({
+                mixId: mix.id,
+                trackId: selectedTrack.id,
+                clipId: selectedClip.id,
+                sourceSha256: selectedClip.sourceSha256,
+                startMs: selectedClip.startMs,
+                offsetMs: selectedClip.offsetMs,
+                durationMs: selectedClip.durationMs,
+                model: clipSeparator,
+              })}>
+                {t("clipSeparation.run")}
+              </button>
+              {clipSeparator === "bs_roformer" && <span className="hint">{t("clipSeparation.install")}</span>}
+            </div>
+          ) : <p className="hint">{t("clipSeparation.unsupported")}</p>)}
           </fieldset>
+          {onSeparateClip && clipSeparationStatus?.clipId === selectedClip.id && (
+            <p className="hint" role="status">{clipSeparationStatus.message}</p>
+          )}
           {passage && passage.takes.length > 0 && (passageCompatible ? (
             <ClipPassageEditor key={selectedClip.id} projectId={passage.projectId}
               mixId={mix.id} clip={selectedClip} takes={passage.takes} takeLabels={passage.labels}

@@ -71,6 +71,7 @@ import {
   type TrackFamilyId,
 } from "../../lib/productionTrackLayout";
 import type {
+  ClipSeparationRequest,
   FormInput,
   MixDoc,
   MixTrack,
@@ -122,6 +123,8 @@ type ProductionWorkspaceProps = {
   onEditMidiTrack?: (trackId: string, trackName: string, openVst3Settings?: boolean) => void;
   onAddActiveTake?: () => void;
   passage?: import("../../components/ClipTimeline").ClipPassageOptions;
+  onSeparateClip?: (request: ClipSeparationRequest) => void;
+  clipSeparationStatus?: { clipId: string; message: string } | null;
   onSeparate: () => Promise<void>;
   onRevertSeparation?: () => void;
   onUserTrackAdded: (next: MixDoc) => Promise<void>;
@@ -209,6 +212,8 @@ export function ProductionWorkspace({
   onEditMidiTrack,
   onAddActiveTake,
   passage,
+  onSeparateClip,
+  clipSeparationStatus,
   onSeparate,
   onRevertSeparation,
   onUserTrackAdded,
@@ -1039,6 +1044,8 @@ export function ProductionWorkspace({
                   onTranscribeClip={studioMode ? onTranscribeBasicPitch : undefined}
                   clipActionsBusy={busy || Boolean(transcribingTrackId)}
                   passage={studioMode ? passage : undefined}
+                  onSeparateClip={studioMode ? onSeparateClip : undefined}
+                  clipSeparationStatus={clipSeparationStatus}
                   projectTempoBpm={project.tempoBpm} projectMeter={project.meter ?? null}
                   currentTimeMs={(playback?.current ?? 0)*1000} onSeek={playback?.seek}
                   clipViewPrefs={clipViewPrefs} onClipViewPrefsChange={patchClipViewPrefs}

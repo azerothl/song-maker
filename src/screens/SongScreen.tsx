@@ -38,7 +38,7 @@ import { VersionsWorkspace } from "./song/VersionsWorkspace";
 import { StudioAssistantWorkspace } from "./song/StudioAssistantWorkspace";
 import type { BuiltRemotePayload, RemoteWorkerPreferences } from "@song-maker/remote-worker";
 import { LORA_PACK_CATALOG } from "@song-maker/lora-packs";
-import type { ClipPassageRequest, FormInput, MixDoc, MixTrack, SeparationInfo } from "../lib/types";
+import type { ClipPassageRequest, ClipSeparationRequest, FormInput, MixDoc, MixTrack, SeparationInfo } from "../lib/types";
 import { assignTakeOrdinals, resolveTakeTitle } from "../lib/versionHistory";
 import { packLibraryState } from "../lib/loraLibrary";
 import {
@@ -60,6 +60,14 @@ function focusFirstInvalidCreateField() {
         ?.focus();
     });
   });
+}
+
+function clipSeparationError(reason: unknown): string | null {
+  const message = reason instanceof Error ? reason.message : String(reason);
+  if (message === "CLIP_SEPARATION_CHANGED") return t("clipSeparation.changed");
+  if (message === "CLIP_SEPARATION_UNSUPPORTED") return t("clipSeparation.unsupported");
+  if (message === "CLIP_SEPARATION_BOUNDS") return t("clipSeparation.bounds");
+  return null;
 }
 
 export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?: SongWorkspace }) {
@@ -91,6 +99,7 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
 
   const [pendingPart, setPendingPart] = useState<{ projectId: string; generationId: string; audioPath: string; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [clipSeparationStatus, setClipSeparationStatus] = useState<{ clipId: string; message: string } | null>(null);
   const [cancelRequestPending, setCancelRequestPending] = useState(false);
   const [cancelRequested, setCancelRequested] = useState(false);
   const [cancelMessage, setCancelMessage] = useState<string | null>(null);
@@ -238,7 +247,7 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
   const mixTimer = useRef<number | null>(null);
   const queuedMixWrite = useRef<{ id: string; mix: MixDoc } | null>(null);
   const mixWrite = useRef(Promise.resolve());
-  const replacingPassage = useRef(false);
+  const editingClipSource = useRef(false);
   const canCancelCurrentJob = Boolean(
     project &&
       job?.projectId === project.id &&
@@ -248,7 +257,7 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
   const projectJobError =
     projectJob?.state === "failed"
       ? presentGlobalError(
-          generationErrorMessage(projectJob.error || projectJob.label),
+          clipSeparationError(projectJob.error || projectJob.label) ?? generationErrorMessage(projectJob.error || projectJob.label),
         )
       : null;
 
@@ -817,8 +826,8 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
   }
 
   async function replaceClipPassage(request: ClipPassageRequest) {
-    if (!project || replacingPassage.current || busy) throw new Error(t("passage.unavailable"));
-    replacingPassage.current = true;
+    if (!project || editingClipSource.current || busy) throw new Error(t("passage.unavailable"));
+    editingClipSource.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -835,8 +844,35 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
       setError(label);
       throw new Error(label);
     } finally {
-      replacingPassage.current = false;
+      editingClipSource.current = false;
       setBusy(false);
+    }
+  }
+
+  async function separateSelectedClip(request: ClipSeparationRequest) {
+    if (!project || busy || editingClipSource.current || canCancelCurrentJob) return;
+    const id = project.id;
+    editingClipSource.current = true;
+    setBusy(true);
+    setError(null);
+    setClipSeparationStatus({ clipId: request.clipId, message: t("clipSeparation.running") });
+    try {
+      await flushMixUpdate();
+      const next = await api.separateMixClip(id, request);
+      await applyMixAndRefreshSources(id, next);
+      if (useAppStore.getState().project?.id === id) {
+        setMixSavedAt(new Date());
+        setClipSeparationStatus({ clipId: request.clipId, message: t("clipSeparation.saved") });
+      }
+    } catch (error) {
+      setClipSeparationStatus(null);
+      if (useAppStore.getState().project?.id === id && String(error) !== "cancelled") {
+        setError(clipSeparationError(error) ?? generationErrorMessage(error));
+      }
+    } finally {
+      editingClipSource.current = false;
+      setBusy(false);
+      void refreshJob();
     }
   }
 
@@ -855,7 +891,10 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
     try {
       await flushMixUpdate();
       const restored = direction === "undo" ? await api.undoMix(id) : await api.redoMix(id);
-      if (restored) await applyMixAndRefreshSources(id, restored);
+      if (restored) {
+        setClipSeparationStatus(null);
+        await applyMixAndRefreshSources(id, restored);
+      }
     } catch (error) {
       setError(String(error));
     }
@@ -1234,7 +1273,7 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
     next: MixDoc | null,
     opts?: { persist?: boolean },
   ) {
-    if (!project || !next || replacingPassage.current) return;
+    if (!project || !next || editingClipSource.current) return;
     const persist = opts?.persist !== false;
     setMixPreview(null);
     setMix(next);
@@ -1541,6 +1580,8 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
             onAddActiveTake={activeAudioTake ? () => void addActiveTakeToArrangement() : undefined}
             passage={{ projectId: project.id, takes: readyTakes.filter((take) => take.id !== project.activeGenerationId),
               labels: takeLabels, onReplace: replaceClipPassage }}
+            onSeparateClip={(request) => void separateSelectedClip(request)}
+            clipSeparationStatus={clipSeparationStatus}
             onAddMidiTrack={() => void onAddMidiTrack()}
             onEditMidiTrack={onEditMidiTrack}
             onConvertMidiTrackToAudio={(trackId) => void onConvertMidiTrackToAudio(trackId)}

@@ -200,6 +200,7 @@ pub fn run() {
             commands::generation::generation_audio_duration,
             // Séparation de stems
             commands::separation::start_separation,
+            commands::clip_separation::separate_mix_clip,
             commands::separation::load_separation_info,
             commands::separation::list_separation_versions_cmd,
             commands::separation::activate_separation_version,
