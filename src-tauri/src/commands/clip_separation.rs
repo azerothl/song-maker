@@ -3,7 +3,7 @@ use super::shared::{alias_instrumental_to_other, find_stem_file};
 use super::{push_undo, AppState};
 use crate::library::{load_project, load_settings, project_folder};
 use crate::mix::{new_mix_from_separation, resolve_clip_path};
-use crate::models::{Clip, MixDoc, MixTrack};
+use crate::models::{BanditStem, Clip, MixDoc, MixTrack};
 use crate::paths::atomic_write_json;
 use crate::pins::{SAMPLE_RATE, SEPARATOR_SAMPLE_RATE};
 use crate::resample::resample_soxr;
@@ -56,14 +56,10 @@ pub async fn separate_mix_clip(
     let roles = match request.model.as_str() {
         "htdemucs" => &["vocals", "drums", "bass", "other"][..],
         "bs_roformer" => &["vocals", "other"][..],
+        "bandit_v2" => crate::bandit::ROLES,
         _ => return Err(UNSUPPORTED.into()),
     };
-    if [&id, &request.mix_id].iter().any(|value| {
-        value.is_empty()
-            || !value
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
-    }) {
+    if !valid_id(&id) || !valid_id(&request.mix_id) {
         return Err(CHANGED.into());
     }
     let folder = project_folder(&id);
@@ -71,6 +67,11 @@ pub async fn separate_mix_clip(
     let request_for_input = request.clone();
     let _configuration = super::settings::guard_model_snapshot(&state)?;
     let settings = load_settings()?;
+    let bandit = request.model == "bandit_v2";
+    let cache_dir = PathBuf::from(&settings.cache_dir);
+    if bandit && !crate::bandit::ready(&crate::bandit::runtime_dir(&cache_dir)) {
+        return Err("BANDIT_RUNTIME_MISSING".into());
+    }
     let queue = &state.queue;
     queue
         .run_exclusive(Some(id.clone()), "Préparation du clip audio", async {
@@ -87,21 +88,33 @@ pub async fn separate_mix_clip(
             if queue.cancel_requested() {
                 return Err("cancelled".into());
             }
-            if bs_roformer {
-                state.server.shutdown();
-            }
-            let server_url = state.server.ensure_started(&settings)?;
-            if queue.cancel_requested() {
-                return Err("cancelled".into());
-            }
             queue.set_state("separating", "Séparation du clip audio", Some(id.clone()));
-            let separated = separate_with_audio_cpp(
-                &server_url,
-                &request.model,
-                &prepared.staging.join("input-44100.wav"),
-                &prepared.staging,
-            )
-            .await;
+            let separated = if bandit {
+                state.server.shutdown();
+                state.ace_step_lego.shutdown();
+                crate::bandit::separate(
+                    &cache_dir,
+                    &prepared.staging,
+                    &prepared.staging.join("stems"),
+                    queue,
+                )
+                .await
+            } else {
+                if bs_roformer {
+                    state.server.shutdown();
+                }
+                let server_url = state.server.ensure_started(&settings)?;
+                if queue.cancel_requested() {
+                    return Err("cancelled".into());
+                }
+                separate_with_audio_cpp(
+                    &server_url,
+                    &request.model,
+                    &prepared.staging.join("input-44100.wav"),
+                    &prepared.staging,
+                )
+                .await
+            };
             if queue.cancel_requested() {
                 return Err("cancelled".into());
             }
@@ -112,7 +125,7 @@ pub async fn separate_mix_clip(
                 Some(id.clone()),
             );
             let (mut prepared, tracks) = tokio::task::spawn_blocking(move || {
-                let tracks = prepare_tracks(&prepared, roles, bs_roformer)?;
+                let tracks = prepare_tracks(&prepared, roles, bs_roformer, bandit)?;
                 Ok::<_, String>((prepared, tracks))
             })
             .await
@@ -139,7 +152,18 @@ pub async fn separate_mix_clip(
         .await
 }
 
-fn load_active_mix(folder: &Path, mix_id: &str) -> Result<(PathBuf, MixDoc), String> {
+pub(super) fn valid_id(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+}
+
+pub(super) fn clip_stem_dir(group_id: Uuid) -> PathBuf {
+    PathBuf::from(format!("user-audio/clip-stems-{group_id}"))
+}
+
+pub(super) fn load_active_mix(folder: &Path, mix_id: &str) -> Result<(PathBuf, MixDoc), String> {
     if load_project(folder)?.active_mix_id.as_deref() != Some(mix_id) {
         return Err(CHANGED.into());
     }
@@ -170,10 +194,7 @@ fn validated_clip<'a>(mix: &'a MixDoc, request: &SeparateMixClip) -> Result<&'a 
     if track.locked
         || track.role.eq_ignore_ascii_case("midi")
         || !clip.take_active
-        || (clip.processing_enabled
-            && (clip.follow_project_tempo
-                || clip.time_stretch_ratio != 1.0
-                || clip.pitch_semitones != 0.0))
+        || transformed(clip)
     {
         return Err(UNSUPPORTED.into());
     }
@@ -181,6 +202,13 @@ fn validated_clip<'a>(mix: &'a MixDoc, request: &SeparateMixClip) -> Result<&'a 
         return Err(BOUNDS.into());
     }
     Ok(clip)
+}
+
+pub(super) fn transformed(clip: &Clip) -> bool {
+    clip.processing_enabled
+        && (clip.follow_project_tempo
+            || clip.time_stretch_ratio != 1.0
+            || clip.pitch_semitones != 0.0)
 }
 
 fn prepare_clip(folder: &Path, request: &SeparateMixClip) -> Result<ClipSeparation, String> {
@@ -221,7 +249,7 @@ fn prepare_clip(folder: &Path, request: &SeparateMixClip) -> Result<ClipSeparati
         clip,
         key,
         staging,
-        destination: user_audio.join(format!("clip-stems-{key}")),
+        destination: folder.join(clip_stem_dir(key)),
         destination_created: false,
         published: false,
     };
@@ -232,15 +260,16 @@ fn prepare_clip(folder: &Path, request: &SeparateMixClip) -> Result<ClipSeparati
         prepared.clip.offset_ms,
         prepared.clip.duration_ms,
     )?;
-    resample_soxr(
-        &crop,
-        &prepared.staging.join("input-44100.wav"),
-        SEPARATOR_SAMPLE_RATE,
-    )?;
+    let (path, rate) = if request.model == "bandit_v2" {
+        ("stems/original.wav", SAMPLE_RATE)
+    } else {
+        ("input-44100.wav", SEPARATOR_SAMPLE_RATE)
+    };
+    resample_soxr(&crop, &prepared.staging.join(path), rate)?;
     Ok(prepared)
 }
 
-fn frame_at(ms: i64, rate: u32) -> Result<u32, String> {
+pub(super) fn frame_at(ms: i64, rate: u32) -> Result<u32, String> {
     let frames = ms.checked_mul(i64::from(rate)).ok_or(BOUNDS)? / 1000;
     u32::try_from(frames).map_err(|_| BOUNDS.into())
 }
@@ -309,6 +338,7 @@ fn prepare_tracks(
     prepared: &ClipSeparation,
     roles: &[&str],
     bs_roformer: bool,
+    bandit: bool,
 ) -> Result<Vec<MixTrack>, String> {
     let output = prepared.staging.join("stems");
     if bs_roformer {
@@ -318,10 +348,12 @@ fn prepare_tracks(
     let expected_frames = frame_at(duration_ms, SAMPLE_RATE)?;
     let mut stems = Vec::new();
     for role in roles {
-        let raw = find_stem_file(&prepared.staging, role)?;
         let name = format!("{role}-48000.wav");
         let path = output.join(&name);
-        resample_soxr(&raw, &path, SAMPLE_RATE)?;
+        if !bandit {
+            let raw = find_stem_file(&prepared.staging, role)?;
+            resample_soxr(&raw, &path, SAMPLE_RATE)?;
+        }
         let frames = WavReader::open(&path)
             .map_err(|error| error.to_string())?
             .duration();
@@ -330,7 +362,7 @@ fn prepare_tracks(
         }
         stems.push((
             role.to_string(),
-            PathBuf::from(format!("user-audio/clip-stems-{}/{name}", prepared.key)),
+            PathBuf::from(format!("{}/{name}", clip_stem_dir(prepared.key).display())),
             crate::hashutil::sha256_file(&path)?,
             duration_ms,
         ));
@@ -343,6 +375,13 @@ fn prepare_tracks(
         track.ai_separated = false;
         if bs_roformer && track.role == "other" {
             track.name = "Instrumental".into();
+        }
+        if bandit {
+            track.bandit = Some(BanditStem {
+                group_id: prepared.key,
+                source_clip_id: prepared.clip.id.clone(),
+                duration_ms,
+            });
         }
         let clip = &mut track.clips[0];
         clip.track_id.clone_from(&track.id);

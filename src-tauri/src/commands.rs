@@ -11,6 +11,7 @@ use std::sync::Mutex;
 
 pub mod ace_step_cmds;
 pub mod ace_step_lego_cmds;
+pub mod bandit;
 pub mod basicpitch_cmds;
 pub mod batch_capacity;
 pub mod batch_cmds;

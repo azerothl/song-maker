@@ -5,6 +5,8 @@ import {
 } from "@song-maker/mix-production";
 import { ErrorNotice } from "./ErrorNotice";
 import { ClipPassageEditor } from "./ClipPassageEditor";
+import { BanditReview } from "./BanditReview";
+import { BanditSetup } from "./BanditSetup";
 import { applyClipGainEdit, CLIP_GAIN_DB_MAX, CLIP_GAIN_DB_MIN, CLIP_GAIN_DB_STEP } from "../lib/mixClipGainEdit";
 import {
   useCallback,
@@ -40,6 +42,8 @@ import { roleWaveColor, withAlpha } from "../lib/trackRoleColors";
 import { listTakesInGroup, selectActiveTake } from "../lib/takes";
 import type {
   MixClip,
+  BanditReclassification,
+  PlaybackSources,
   ClipPassageRequest,
   ClipSeparationRequest,
   ClipSeparator,
@@ -98,6 +102,10 @@ type Props = {
   passage?: ClipPassageOptions;
   onSeparateClip?: (request: ClipSeparationRequest) => void;
   clipSeparationStatus?: { clipId: string; message: string } | null;
+  banditReview?: {
+    sources?: PlaybackSources | null;
+    onReclassify: (request: BanditReclassification) => Promise<void>;
+  };
   mix: MixDoc;
   onChange: (next: MixDoc) => void;
   peaksByTrack?: Record<string, Float32Array>;
@@ -303,6 +311,7 @@ export function ClipTimeline({
   passage,
   onSeparateClip,
   clipSeparationStatus,
+  banditReview,
 }: Props) {
   const mix = useMemo(
     () => ensureMixArrangement(rawMix, projectTempoBpm, projectMeter),
@@ -414,6 +423,8 @@ export function ClipTimeline({
     return track?.clips.find((c) => c.id === selected.clipId) ?? null;
   }, [mix, selected]);
   const selectedTrack = selected ? mix.tracks.find((track) => track.id === selected.trackId) : undefined;
+  const banditGroup = selectedTrack?.bandit ?? (selectedClip &&
+    [...mix.tracks].reverse().find((track) => track.bandit?.sourceClipId === selectedClip.id)?.bandit);
   const separationCompatible = selectedTrack && selectedClip &&
     !selectedTrack.locked && selectedTrack.role.toLowerCase() !== "midi" &&
     selectedClip.takeActive !== false && /\.wav$/i.test(selectedClip.sourcePath) &&
@@ -1916,6 +1927,11 @@ export function ClipTimeline({
               ),
             )}
           </summary>
+          {banditReview && banditGroup && (
+            <BanditReview key={banditGroup.groupId} group={banditGroup} mixId={mix.id} tracks={mix.tracks}
+              sources={banditReview.sources} playheadMs={currentTimeMs} busy={clipActionsBusy}
+              onReclassify={banditReview.onReclassify} />
+          )}
           <fieldset className="clip-inspector-body" disabled={clipActionsBusy || selectedTrack?.locked}>
           {cutAtMs != null &&
             cutAtMs > selectedClip.startMs &&
@@ -2046,10 +2062,11 @@ export function ClipTimeline({
               <select
                 aria-label={t("clipSeparation.model")}
                 value={clipSeparator}
-                onChange={(event) => setClipSeparator(event.target.value === "bs_roformer" ? "bs_roformer" : "htdemucs")}
+                onChange={(event) => setClipSeparator(event.target.value as ClipSeparator)}
               >
                 <option value="htdemucs">{t("clipSeparation.htdemucs")}</option>
                 <option value="bs_roformer">{t("clipSeparation.bsRoformer")}</option>
+                {banditReview && <option value="bandit_v2">{t("bandit.model")}</option>}
               </select>
               <button type="button" className="btn" onClick={() => onSeparateClip({
                 mixId: mix.id,
@@ -2066,6 +2083,7 @@ export function ClipTimeline({
               {clipSeparator === "bs_roformer" && <span className="hint">{t("clipSeparation.install")}</span>}
             </div>
           ) : <p className="hint">{t("clipSeparation.unsupported")}</p>)}
+          {onSeparateClip && separationCompatible && clipSeparator === "bandit_v2" && <BanditSetup />}
           </fieldset>
           {onSeparateClip && clipSeparationStatus?.clipId === selectedClip.id && (
             <p className="hint" role="status">{clipSeparationStatus.message}</p>

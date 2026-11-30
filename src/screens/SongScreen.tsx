@@ -38,7 +38,7 @@ import { VersionsWorkspace } from "./song/VersionsWorkspace";
 import { StudioAssistantWorkspace } from "./song/StudioAssistantWorkspace";
 import type { BuiltRemotePayload, RemoteWorkerPreferences } from "@song-maker/remote-worker";
 import { LORA_PACK_CATALOG } from "@song-maker/lora-packs";
-import type { ClipPassageRequest, ClipSeparationRequest, FormInput, MixDoc, MixTrack, SeparationInfo } from "../lib/types";
+import type { BanditReclassification, ClipPassageRequest, ClipSeparationRequest, FormInput, MixDoc, MixTrack, SeparationInfo } from "../lib/types";
 import { assignTakeOrdinals, resolveTakeTitle } from "../lib/versionHistory";
 import { packLibraryState } from "../lib/loraLibrary";
 import {
@@ -64,6 +64,9 @@ function focusFirstInvalidCreateField() {
 
 function clipSeparationError(reason: unknown): string | null {
   const message = reason instanceof Error ? reason.message : String(reason);
+  if (message === "BANDIT_RUNTIME_MISSING") return t("bandit.missing");
+  if (message === "BANDIT_TRACKS_CHANGED") return t("bandit.changed");
+  if (message === "BANDIT_PASSAGE_BOUNDS") return t("bandit.bounds");
   if (message === "CLIP_SEPARATION_CHANGED") return t("clipSeparation.changed");
   if (message === "CLIP_SEPARATION_UNSUPPORTED") return t("clipSeparation.unsupported");
   if (message === "CLIP_SEPARATION_BOUNDS") return t("clipSeparation.bounds");
@@ -887,6 +890,26 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
     }
   }
 
+  async function reclassifyBandit(request: BanditReclassification) {
+    if (!project || editingClipSource.current || busy) throw new Error(t("bandit.changed"));
+    editingClipSource.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      await flushMixUpdate();
+      const next = await api.reclassifyBanditPassage(project.id, request);
+      await applyMixAndRefreshSources(project.id, next);
+      setMixSavedAt(new Date());
+    } catch (error) {
+      const label = clipSeparationError(error) ?? String(error);
+      setError(label);
+      throw new Error(label);
+    } finally {
+      editingClipSource.current = false;
+      setBusy(false);
+    }
+  }
+
   async function restoreMixHistory(id: string, direction: "undo" | "redo") {
     try {
       await flushMixUpdate();
@@ -1582,6 +1605,7 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
               labels: takeLabels, onReplace: replaceClipPassage }}
             onSeparateClip={(request) => void separateSelectedClip(request)}
             clipSeparationStatus={clipSeparationStatus}
+            onReclassifyBandit={reclassifyBandit}
             onAddMidiTrack={() => void onAddMidiTrack()}
             onEditMidiTrack={onEditMidiTrack}
             onConvertMidiTrackToAudio={(trackId) => void onConvertMidiTrackToAudio(trackId)}

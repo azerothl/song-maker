@@ -171,6 +171,7 @@ pub fn add_empty_midi_track(
         locked: false,
         ai_separated: false,
         clips: Vec::new(),
+        bandit: None,
         vst3_effects: Vec::new(),
         experimental_vst3_insert: None,
     });
@@ -731,6 +732,7 @@ pub fn playback_sources(id: String) -> Result<PlaybackSources, String> {
                     None
                 },
                 stems,
+                bandit_originals: super::bandit::originals(&folder, &mix),
                 label,
             });
         }
@@ -751,6 +753,7 @@ pub fn playback_sources(id: String) -> Result<PlaybackSources, String> {
         generation_id: Some(gid.clone()),
         generation_wav: Some(gen_path.display().to_string()),
         stems: vec![],
+        bandit_originals: Default::default(),
         label: gid,
     })
 }
@@ -1074,6 +1077,7 @@ mod track_update_tests {
             locked: false,
             ai_separated: false,
             clips: Vec::new(),
+            bandit: None,
             vst3_effects: Vec::new(),
             experimental_vst3_insert: None,
         }

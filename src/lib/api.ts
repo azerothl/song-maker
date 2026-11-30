@@ -12,6 +12,7 @@ import type {
 } from "./nativeCapture";
 import type {
   AppSettings,
+  BanditReclassification,
   ClipSeparationRequest,
   FormInput,
   GenerationSummary,
@@ -298,6 +299,9 @@ export const api = {
   startSeparation: (id: string) => invoke<MixDoc>("start_separation", { id }),
   separateMixClip: (id: string, request: ClipSeparationRequest) =>
     invoke<MixDoc>("separate_mix_clip", { id, request }),
+  banditStatus: () => invoke<{ ready: boolean; cacheDir: string }>("bandit_status"),
+  reclassifyBanditPassage: (id: string, request: BanditReclassification) =>
+    invoke<MixDoc>("reclassify_bandit_passage", { id, request }),
   loadMix: (id: string) => invoke<MixDoc | null>("load_mix", { id }),
   loadSeparationInfo: (id: string) =>
     invoke<SeparationInfo | null>("load_separation_info", { id }),
