@@ -1,6 +1,7 @@
 use super::clip_separation::{clip_stem_dir, frame_at, load_active_mix, transformed, valid_id};
 use super::{push_undo, AppState};
 use crate::bandit::{ready, runtime_dir, ROLES};
+use crate::bandit_review::{self, BanditSuggestion};
 use crate::hashutil::sha256_file;
 use crate::library::{load_settings, project_folder};
 use crate::mix::resolve_clip_path;
@@ -69,6 +70,44 @@ pub(super) fn originals(folder: &Path, mix: &MixDoc) -> BTreeMap<Uuid, String> {
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SuggestBanditPassages {
+    mix_id: String,
+    group_id: Uuid,
+    music_sha256: String,
+    sfx_sha256: String,
+}
+
+#[tauri::command]
+pub async fn suggest_bandit_passages(
+    id: String,
+    request: SuggestBanditPassages,
+) -> Result<Vec<BanditSuggestion>, String> {
+    if !valid_id(&id) || !valid_id(&request.mix_id) {
+        return Err(CHANGED.into());
+    }
+    tokio::task::spawn_blocking(move || {
+        let folder = project_folder(&id);
+        let lock = crate::project_transaction::lock_for(&folder);
+        let (music, sfx, duration_ms) = {
+            let _guard = lock.lock();
+            let (_, mix) = load_active_mix(&folder, &request.mix_id)?;
+            let (_, music) = find_clip(&mix, request.group_id, "music", &request.music_sha256)?;
+            let (_, sfx) = find_clip(&mix, request.group_id, "sfx", &request.sfx_sha256)?;
+            if music.start_ms != sfx.start_ms || music.duration_ms != sfx.duration_ms {
+                return Err(CHANGED.into());
+            }
+            let (music_path, sfx_path) = stem_pair_paths(&folder, request.group_id, music, sfx)?;
+            (music_path, sfx_path, music.duration_ms as usize)
+        };
+        // Edits write new WAV files, so the snapshot can be scanned without locking the project.
+        bandit_review::suggest(&music, &sfx, duration_ms).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ReclassifyBanditPassage {
     mix_id: String,
     group_id: Uuid,
@@ -116,20 +155,11 @@ pub async fn reclassify_bandit_passage(
         {
             return Err(BOUNDS.into());
         }
-        let group = clip_stem_dir(request.group_id);
-        let group_root = folder.join(&group).canonicalize().map_err(|_| CHANGED)?;
-        if !group_root.starts_with(folder.canonicalize().map_err(|_| CHANGED)?) {
-            return Err(CHANGED.into());
-        }
-        let from_path = member_path(&folder, from, &group_root)?;
-        let to_path = member_path(&folder, to, &group_root)?;
-        if from_path == to_path {
-            return Err(CHANGED.into());
-        }
+        let (from_path, to_path) = stem_pair_paths(&folder, request.group_id, from, to)?;
         let range =
             frame_at(request.start_ms, SAMPLE_RATE)?..frame_at(request.end_ms, SAMPLE_RATE)?;
         let previous = serde_json::to_value(&mix).map_err(|error| error.to_string())?;
-        let edit = group.join(format!("edit-{}", Uuid::new_v4()));
+        let edit = clip_stem_dir(request.group_id).join(format!("edit-{}", Uuid::new_v4()));
         let edit_dir = folder.join(&edit);
         fs::create_dir(&edit_dir).map_err(|error| error.to_string())?;
         let result = (|| {
@@ -192,6 +222,27 @@ fn find_clip<'a>(
         return Err(CHANGED.into());
     }
     Ok((index, clip))
+}
+
+fn stem_pair_paths(
+    folder: &Path,
+    group: Uuid,
+    first: &Clip,
+    second: &Clip,
+) -> Result<(PathBuf, PathBuf), String> {
+    let group_root = folder
+        .join(clip_stem_dir(group))
+        .canonicalize()
+        .map_err(|_| CHANGED)?;
+    if !group_root.starts_with(folder.canonicalize().map_err(|_| CHANGED)?) {
+        return Err(CHANGED.into());
+    }
+    let first = member_path(folder, first, &group_root)?;
+    let second = member_path(folder, second, &group_root)?;
+    if first == second {
+        return Err(CHANGED.into());
+    }
+    Ok((first, second))
 }
 
 fn member_path(folder: &Path, clip: &Clip, group: &Path) -> Result<PathBuf, String> {

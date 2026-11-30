@@ -1049,7 +1049,9 @@ export function ProductionWorkspace({
                   passage={studioMode ? passage : undefined}
                   onSeparateClip={studioMode ? onSeparateClip : undefined}
                   clipSeparationStatus={clipSeparationStatus}
-                  banditReview={studioMode && onReclassifyBandit ? { sources: playbackSources, onReclassify: onReclassifyBandit } : undefined}
+                  banditReview={studioMode && onReclassifyBandit ? {
+                    projectId: project.id, sources: playbackSources, onReclassify: onReclassifyBandit,
+                  } : undefined}
                   projectTempoBpm={project.tempoBpm} projectMeter={project.meter ?? null}
                   currentTimeMs={(playback?.current ?? 0)*1000} onSeek={playback?.seek}
                   clipViewPrefs={clipViewPrefs} onClipViewPrefsChange={patchClipViewPrefs}

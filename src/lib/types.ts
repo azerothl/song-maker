@@ -132,6 +132,13 @@ export type BanditReclassification = {
   endMs: number;
 };
 
+export type BanditSuggestion = Pick<BanditReclassification, "startMs" | "endMs">;
+
+export type BanditSuggestionRequest = Pick<BanditReclassification, "mixId" | "groupId"> & {
+  musicSha256: string;
+  sfxSha256: string;
+};
+
 export type ClipSeparationRequest = Pick<MixClip,
   "trackId" | "sourceSha256" | "startMs" | "offsetMs" | "durationMs"
 > & {

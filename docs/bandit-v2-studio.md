@@ -17,7 +17,9 @@ Le téléchargement est effectué à l’installation. Le traitement des clips e
 ## Séparer, écouter et reclasser
 
 1. Dans Studio, sélectionnez un clip WAV, choisissez **Bandit v2** dans l’inspecteur, puis cliquez sur **Séparer ce clip**.
-2. Dans **Écouter et reclasser le passage**, choisissez un début et une fin dans le clip. Les boutons d’écoute comparent cette même plage dans le mix original et dans chacune des trois pistes. Le curseur de Studio peut aussi fixer une borne.
-3. Choisissez une piste source et une piste de destination, par exemple **Musique** vers **Bruitages**, puis cliquez sur **Reclasser le passage**. Le signal de la plage est retiré de la source et ajouté au signal qui existe déjà dans la destination, avec de courts fondus aux bords. `Ctrl+Z` annule le reclassement.
+2. Ouvrez **Écouter et reclasser le passage**. Sous **Bruitages possibles dans la musique**, choisissez un repère pour écouter le passage dans **Musique**. Vous pouvez comparer la même plage avec **Bruitages** et le **Mix original**. Après l’écoute de la plage dans **Musique**, cliquez sur **Reclasser vers Bruitages** ou **Écarter**. **Autres passages** rouvre la liste, et **Ajuster la plage** affiche les réglages manuels.
+3. Pour un reclassement manuel, choisissez les bornes dans le clip et les pistes de départ et d’arrivée. Le curseur de Studio peut aussi fixer une borne. Le signal de la plage est retiré de la source et ajouté au signal qui existe déjà dans la destination, avec de courts fondus aux bords. `Ctrl+Z` annule le reclassement.
+
+Studio recherche localement les montées de signal communes à **Musique** et **Bruitages** dans plusieurs bandes de fréquences. Ce repérage peut aussi relever une attaque musicale présente dans les deux pistes. Il peut manquer un bruitage continu ou envoyé entièrement dans **Musique** par Bandit v2.
 
 Le reclassement s’applique aux pistes Bandit encore alignées et à leurs clips entiers, sans étirement ni transposition. Il déplace tout le signal sélectionné sur la piste source, y compris d’autres sons qui y seraient présents. Pour un effet très mélangé, commencez par une plage courte et comparez à l’original. Les résultats restent estimés. [Étude #472](https://github.com/azerothl/song-maker/issues/472)

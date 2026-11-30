@@ -13,6 +13,7 @@ export function TakePreviewPlayer({
   loop = false,
   volume = 1,
   autoPlay = false,
+  onRangePlayed,
 }: {
   audioPath: string;
   label: string;
@@ -21,6 +22,7 @@ export function TakePreviewPlayer({
   loop?: boolean;
   volume?: number;
   autoPlay?: boolean;
+  onRangePlayed?: () => void;
 }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const rangeRef = useRef({ start, end });
@@ -74,6 +76,19 @@ export function TakePreviewPlayer({
     };
   }, []);
 
+  function reportRangePlayed(audio: HTMLAudioElement) {
+    if (!onRangePlayed || end === undefined) return;
+    const limit = Math.min(end, audio.duration);
+    if (!(limit > start) || audio.currentTime < limit) return;
+    const tolerance = Math.min(0.06, (limit - start) / 10);
+    for (let i = 0; i < audio.played.length; i++) {
+      if (audio.played.start(i) <= start + tolerance && audio.played.end(i) >= limit - tolerance) {
+        onRangePlayed();
+        return;
+      }
+    }
+  }
+
   return (
     <div className="take-preview-player">
       <audio
@@ -93,11 +108,13 @@ export function TakePreviewPlayer({
         onTimeUpdate={() => {
           const audio = audioRef.current;
           if (!audio || end === undefined || audio.currentTime < end) return;
+          reportRangePlayed(audio);
           if (!loop) audio.pause();
           audio.currentTime = start;
         }}
         onEnded={() => {
           const audio = audioRef.current;
+          if (audio) reportRangePlayed(audio);
           if (!audio || !loop || start >= audio.duration) return;
           audio.currentTime = start;
           void audio.play().catch(() => {});
