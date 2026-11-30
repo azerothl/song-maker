@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
 
-const HF_URL: &str =
-    "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/BS-RoFormer-ep368-GGUF/bs-roformer-ep368-q8_0.gguf";
+// The v0.9.2 upstream refresh changed the GGUF bytes on main.
+const HF_URL: &str = "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/661a224e9d9adbd49c01626f85e426f5f425d771/BS-RoFormer-ep368-GGUF/bs-roformer-ep368-q8_0.gguf";
 
 /// License notice shown before / during opt-in install (weights from audio-cpp/audio.cpp-gguf).
 pub const LICENSE_NOTICE_FR: &str = "\

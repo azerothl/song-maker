@@ -8289,6 +8289,17 @@ details[open] > summary {
   border: 0;
 }
 
+.clip-inspector-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.clip-inspector-actions select {
+  max-width: 100%;
+}
+
 .clip-passage-editor {
   margin-top: 0.65rem;
   padding-top: 0.45rem;

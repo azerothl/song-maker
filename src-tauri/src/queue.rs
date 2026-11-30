@@ -130,6 +130,17 @@ impl JobQueue {
         self.inner.lock().cancel_requested
     }
 
+    pub(crate) fn commit_if_not_cancelled<T>(
+        &self,
+        commit: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let guard = self.inner.lock();
+        if guard.cancel_requested {
+            return Err("cancelled".into());
+        }
+        commit()
+    }
+
     /// Exécute `work` en file FIFO. Un seul HTTP à la fois.
     pub async fn run_exclusive<F, T>(
         &self,

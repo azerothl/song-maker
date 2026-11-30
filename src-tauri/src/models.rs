@@ -127,7 +127,7 @@ fn is_zero_f32(v: &f32) -> bool {
     *v == 0.0
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Clip {
     pub id: String,

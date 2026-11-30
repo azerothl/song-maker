@@ -12,6 +12,7 @@ import type {
 } from "./nativeCapture";
 import type {
   AppSettings,
+  ClipSeparationRequest,
   FormInput,
   GenerationSummary,
   HealthSnapshot,
@@ -295,6 +296,8 @@ export const api = {
       form,
     }),
   startSeparation: (id: string) => invoke<MixDoc>("start_separation", { id }),
+  separateMixClip: (id: string, request: ClipSeparationRequest) =>
+    invoke<MixDoc>("separate_mix_clip", { id, request }),
   loadMix: (id: string) => invoke<MixDoc | null>("load_mix", { id }),
   loadSeparationInfo: (id: string) =>
     invoke<SeparationInfo | null>("load_separation_info", { id }),

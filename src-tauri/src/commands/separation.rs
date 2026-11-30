@@ -15,6 +15,30 @@ use serde_json::json;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+pub(super) fn verify_bs_roformer(settings: &AppSettings) -> Result<(), String> {
+    let cache = PathBuf::from(&settings.cache_dir);
+    if !crate::paths::bs_roformer_weights_present(&cache) {
+        return Err(format!(
+            "BS-RoFormer sélectionné mais le GGUF est absent ou invalide. \
+             Installez-le dans Paramètres → Production audio (téléchargement opt-in \
+             de {BS_ROFORMER_REMOTE}, SHA vérifié), ou revenez à HTDemucs."
+        ));
+    }
+    crate::bs_roformer::verify_sha256(&cache)
+}
+
+pub(super) async fn separate_with_audio_cpp(
+    server_url: &str,
+    model: &str,
+    input: &Path,
+    output: &Path,
+) -> Result<(), String> {
+    let body = json!({ "model": model, "request": { "audio": input.display().to_string() } });
+    let response = AudioCppServer::run_task(server_url, body).await?;
+    AudioCppServer::write_named_audio_outputs(&response, output)?;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn start_separation(
     state: tauri::State<'_, AppState>,
@@ -53,17 +77,7 @@ pub async fn start_separation(
     let separator = normalize_stem_separator(&settings.stem_separator);
     let sep_started = std::time::Instant::now();
     if separator == "bs_roformer" {
-        let cache = PathBuf::from(&settings.cache_dir);
-        if !crate::paths::bs_roformer_weights_present(&cache) {
-            return Err(format!(
-                "BS-RoFormer sélectionné mais le GGUF est absent ou invalide. \
-                 Installez-le dans Paramètres → Production audio (téléchargement opt-in \
-                 de {BS_ROFORMER_REMOTE}, SHA vérifié), ou revenez à HTDemucs."
-            ));
-        }
-        // Full SHA check before real separation — no fake success on corrupt weights.
-        crate::bs_roformer::verify_sha256(&cache)?;
-        // Reload server config so bs_roformer is registered.
+        verify_bs_roformer(&settings)?;
     }
     if separator == "mel_band_roformer" {
         let cache = PathBuf::from(&settings.cache_dir);
@@ -130,20 +144,13 @@ pub async fn start_separation(
             if model_id == "htdemucs_6s" {
                 crate::demucs_onnx::separate(cache_dir, input_44100_clone, sep_dir_clone).await?;
             } else {
-                // Contrat audiocpp_server /v1/tasks/run : champ `request` avec
-                // audio = chemin WAV 44,1 kHz, réponses base64 nommées.
-                let body = json!({
-                    "model": model_id,
-                    "request": {
-                        "audio": input_44100_clone.display().to_string()
-                    }
-                });
-                let response = AudioCppServer::run_task(
+                separate_with_audio_cpp(
                     server_url.as_deref().ok_or("Serveur audio indisponible.")?,
-                    body,
+                    &model_id,
+                    &input_44100_clone,
+                    &sep_dir_clone,
                 )
                 .await?;
-                AudioCppServer::write_named_audio_outputs(&response, &sep_dir_clone)?;
             }
             Ok(())
         })
