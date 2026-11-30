@@ -103,6 +103,7 @@ type Props = {
   onSeparateClip?: (request: ClipSeparationRequest) => void;
   clipSeparationStatus?: { clipId: string; message: string } | null;
   banditReview?: {
+    projectId: string;
     sources?: PlaybackSources | null;
     onReclassify: (request: BanditReclassification) => Promise<void>;
   };
@@ -1928,7 +1929,7 @@ export function ClipTimeline({
             )}
           </summary>
           {banditReview && banditGroup && (
-            <BanditReview key={banditGroup.groupId} group={banditGroup} mixId={mix.id} tracks={mix.tracks}
+            <BanditReview key={banditGroup.groupId} group={banditGroup} projectId={banditReview.projectId} mixId={mix.id} tracks={mix.tracks}
               sources={banditReview.sources} playheadMs={currentTimeMs} busy={clipActionsBusy}
               onReclassify={banditReview.onReclassify} />
           )}

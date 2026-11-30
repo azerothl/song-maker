@@ -8322,6 +8322,26 @@ details[open] > summary {
   border: 0;
 }
 
+.bandit-suggestions {
+  display: grid;
+  gap: 0.3rem;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.bandit-suggestions h4 {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.bandit-suggestions .hint {
+  margin: 0;
+}
+
+.bandit-suggestions button[aria-pressed] {
+  font-variant-numeric: tabular-nums;
+}
+
 .bandit-controls {
   display: flex;
   flex-wrap: wrap;

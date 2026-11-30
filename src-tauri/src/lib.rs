@@ -5,6 +5,7 @@ mod ace_step;
 mod ace_step_lego;
 mod audiocpp;
 mod bandit;
+mod bandit_review;
 mod basicpitch;
 mod batch;
 mod batch_admission;
@@ -204,6 +205,7 @@ pub fn run() {
             commands::clip_separation::separate_mix_clip,
             commands::bandit::bandit_status,
             commands::bandit::reclassify_bandit_passage,
+            commands::bandit::suggest_bandit_passages,
             commands::separation::load_separation_info,
             commands::separation::list_separation_versions_cmd,
             commands::separation::activate_separation_version,

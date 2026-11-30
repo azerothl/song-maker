@@ -13,6 +13,8 @@ import type {
 import type {
   AppSettings,
   BanditReclassification,
+  BanditSuggestion,
+  BanditSuggestionRequest,
   ClipSeparationRequest,
   FormInput,
   GenerationSummary,
@@ -302,6 +304,8 @@ export const api = {
   banditStatus: () => invoke<{ ready: boolean; cacheDir: string }>("bandit_status"),
   reclassifyBanditPassage: (id: string, request: BanditReclassification) =>
     invoke<MixDoc>("reclassify_bandit_passage", { id, request }),
+  suggestBanditPassages: (id: string, request: BanditSuggestionRequest) =>
+    invoke<BanditSuggestion[]>("suggest_bandit_passages", { id, request }),
   loadMix: (id: string) => invoke<MixDoc | null>("load_mix", { id }),
   loadSeparationInfo: (id: string) =>
     invoke<SeparationInfo | null>("load_separation_info", { id }),
