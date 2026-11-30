@@ -111,7 +111,26 @@ export type ClipPassageRequest = {
   alternateStartMs: number;
 };
 
-export type ClipSeparator = "htdemucs" | "bs_roformer";
+export type ClipSeparator = "htdemucs" | "bs_roformer" | "bandit_v2";
+
+export type BanditRole = "speech" | "music" | "sfx";
+
+export type BanditStem = {
+  groupId: string;
+  sourceClipId: string;
+  durationMs: number;
+};
+
+export type BanditReclassification = {
+  mixId: string;
+  groupId: string;
+  fromRole: BanditRole;
+  toRole: BanditRole;
+  fromSha256: string;
+  toSha256: string;
+  startMs: number;
+  endMs: number;
+};
 
 export type ClipSeparationRequest = Pick<MixClip,
   "trackId" | "sourceSha256" | "startMs" | "offsetMs" | "durationMs"
@@ -132,6 +151,7 @@ export type MixTrack = {
   locked: boolean;
   aiSeparated: boolean;
   clips: MixClip[];
+  bandit?: BanditStem;
   /** VST3 audio effects in signal order. Empty on legacy projects. */
   vst3Effects?: Vst3TrackEffect[];
   /** Spike VST3 (#326) — metadata only, not processed. */
@@ -323,6 +343,7 @@ export type PlaybackSources = {
   generationId?: string | null;
   generationWav?: string | null;
   stems: PlaybackStem[];
+  banditOriginals?: Record<string, string>;
   label: string;
 };
 

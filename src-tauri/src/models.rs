@@ -167,6 +167,14 @@ pub struct Clip {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct BanditStem {
+    pub group_id: uuid::Uuid,
+    pub source_clip_id: String,
+    pub duration_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MixTrack {
     pub id: String,
     pub role: String,
@@ -178,6 +186,8 @@ pub struct MixTrack {
     pub locked: bool,
     pub ai_separated: bool,
     pub clips: Vec<Clip>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bandit: Option<BanditStem>,
     /// Ordered, per-track VST3 audio effects. Legacy projects default to an empty chain.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vst3_effects: Vec<Vst3TrackEffect>,
@@ -956,6 +966,8 @@ pub struct PlaybackSources {
     pub generation_id: Option<String>,
     pub generation_wav: Option<String>,
     pub stems: Vec<PlaybackStem>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub bandit_originals: std::collections::BTreeMap<uuid::Uuid, String>,
     pub label: String,
 }
 

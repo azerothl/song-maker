@@ -71,6 +71,7 @@ import {
   type TrackFamilyId,
 } from "../../lib/productionTrackLayout";
 import type {
+  BanditReclassification,
   ClipSeparationRequest,
   FormInput,
   MixDoc,
@@ -125,6 +126,7 @@ type ProductionWorkspaceProps = {
   passage?: import("../../components/ClipTimeline").ClipPassageOptions;
   onSeparateClip?: (request: ClipSeparationRequest) => void;
   clipSeparationStatus?: { clipId: string; message: string } | null;
+  onReclassifyBandit?: (request: BanditReclassification) => Promise<void>;
   onSeparate: () => Promise<void>;
   onRevertSeparation?: () => void;
   onUserTrackAdded: (next: MixDoc) => Promise<void>;
@@ -214,6 +216,7 @@ export function ProductionWorkspace({
   passage,
   onSeparateClip,
   clipSeparationStatus,
+  onReclassifyBandit,
   onSeparate,
   onRevertSeparation,
   onUserTrackAdded,
@@ -1046,6 +1049,7 @@ export function ProductionWorkspace({
                   passage={studioMode ? passage : undefined}
                   onSeparateClip={studioMode ? onSeparateClip : undefined}
                   clipSeparationStatus={clipSeparationStatus}
+                  banditReview={studioMode && onReclassifyBandit ? { sources: playbackSources, onReclassify: onReclassifyBandit } : undefined}
                   projectTempoBpm={project.tempoBpm} projectMeter={project.meter ?? null}
                   currentTimeMs={(playback?.current ?? 0)*1000} onSeek={playback?.seek}
                   clipViewPrefs={clipViewPrefs} onClipViewPrefsChange={patchClipViewPrefs}

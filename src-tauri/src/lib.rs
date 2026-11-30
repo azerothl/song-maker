@@ -4,6 +4,7 @@ mod abc_metadata;
 mod ace_step;
 mod ace_step_lego;
 mod audiocpp;
+mod bandit;
 mod basicpitch;
 mod batch;
 mod batch_admission;
@@ -201,6 +202,8 @@ pub fn run() {
             // Séparation de stems
             commands::separation::start_separation,
             commands::clip_separation::separate_mix_clip,
+            commands::bandit::bandit_status,
+            commands::bandit::reclassify_bandit_passage,
             commands::separation::load_separation_info,
             commands::separation::list_separation_versions_cmd,
             commands::separation::activate_separation_version,

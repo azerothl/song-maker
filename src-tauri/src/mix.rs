@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 const TRACK_ROLES: &[(&str, &str)] = &[
+    ("speech", "Dialogues"),
+    ("music", "Musique"),
+    ("sfx", "Bruitages"),
     ("vocals", "Voix"),
     ("drums", "Batterie"),
     ("bass", "Basse"),
@@ -159,6 +162,7 @@ pub fn append_user_audio_takes(
         locked: false,
         ai_separated: false,
         clips,
+        bandit: None,
         vst3_effects: Vec::new(),
         experimental_vst3_insert: None,
     };
@@ -234,6 +238,7 @@ pub fn new_mix_from_separation(
             locked: false,
             ai_separated: true,
             clips: vec![clip],
+            bandit: None,
             vst3_effects: Vec::new(),
             experimental_vst3_insert: None,
         });
