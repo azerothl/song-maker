@@ -4,6 +4,8 @@ import {
   resolveClipStretchRatio,
 } from "@song-maker/mix-production";
 import { ErrorNotice } from "./ErrorNotice";
+import { ClipPassageEditor } from "./ClipPassageEditor";
+import { applyClipGainEdit, CLIP_GAIN_DB_MAX, CLIP_GAIN_DB_MIN, CLIP_GAIN_DB_STEP } from "../lib/mixClipGainEdit";
 import {
   useCallback,
   useEffect,
@@ -38,6 +40,8 @@ import { roleWaveColor, withAlpha } from "../lib/trackRoleColors";
 import { listTakesInGroup, selectActiveTake } from "../lib/takes";
 import type {
   MixClip,
+  ClipPassageRequest,
+  GenerationSummary,
   MixDoc,
   MixMarker,
   MixMarkerKind,
@@ -77,9 +81,19 @@ const MARKER_KINDS: MixMarkerKind[] = [
   "other",
 ];
 
+export type ClipPassageOptions = {
+  projectId: string;
+  takes: GenerationSummary[];
+  labels?: Record<string, string>;
+  onReplace: (request: ClipPassageRequest) => Promise<void>;
+};
+
 type Props = {
   scoreDocument?: ScoreDocument | null;
   onEditMidiTrack?: (trackId: string, trackName: string) => void;
+  onTranscribeClip?: (track: MixTrack) => void;
+  clipActionsBusy?: boolean;
+  passage?: ClipPassageOptions;
   mix: MixDoc;
   onChange: (next: MixDoc) => void;
   peaksByTrack?: Record<string, Float32Array>;
@@ -280,6 +294,9 @@ export function ClipTimeline({
   currentTimeMs = 0,
   onSeek,
   renderTracks,
+  onTranscribeClip,
+  clipActionsBusy = false,
+  passage,
 }: Props) {
   const mix = useMemo(
     () => ensureMixArrangement(rawMix, projectTempoBpm, projectMeter),
@@ -389,9 +406,17 @@ export function ClipTimeline({
     const track = mix.tracks.find((tr) => tr.id === selected.trackId);
     return track?.clips.find((c) => c.id === selected.clipId) ?? null;
   }, [mix, selected]);
+  const selectedTrack = selected ? mix.tracks.find((track) => track.id === selected.trackId) : undefined;
+  const passageCompatible = selectedTrack && selectedClip &&
+    !selectedTrack.locked && !selectedTrack.aiSeparated && selectedTrack.role.toLowerCase() !== "midi" &&
+    selectedTrack.clips.length === 1 && selectedClip.takeActive !== false && !selectedClip.takeGroupId &&
+    (selectedClip.processingEnabled === false ||
+      (!selectedClip.followProjectTempo && Math.abs((selectedClip.timeStretchRatio ?? 1) - 1) < 0.0001 &&
+        Math.abs(selectedClip.pitchSemitones ?? 0) < 0.0001));
 
   useEffect(() => {
     setProductionClipSelection(selected);
+    return () => setProductionClipSelection(null);
   }, [selected]);
 
   function patchSelectedClip(patch: Partial<MixClip>) {
@@ -1861,9 +1886,11 @@ export function ClipTimeline({
       </div>
 
       {selected && selectedClip && (
-        <div className="clip-inspector">
-          <p className="clip-inspector-title">
-            {t("clips.selected", { id: selectedClip.id.slice(0, 8) })}
+        <details className="clip-inspector" open>
+          <summary className="clip-inspector-title">
+            {t("clips.inspector")}
+            {" · "}
+            {selectedTrack?.name}
             {" · "}
             {formatMusical(
               msToMusical(
@@ -1873,7 +1900,8 @@ export function ClipTimeline({
                 subdivision,
               ),
             )}
-          </p>
+          </summary>
+          <fieldset className="clip-inspector-body" disabled={clipActionsBusy || selectedTrack?.locked}>
           {cutAtMs != null &&
             cutAtMs > selectedClip.startMs &&
             cutAtMs < selectedClip.startMs + selectedClip.durationMs && (
@@ -1950,6 +1978,15 @@ export function ClipTimeline({
                 }
               />
             </label>
+            <label className="clip-field">
+              <span>{t("clips.inspectorGain")}</span>
+              <input type="number" min={CLIP_GAIN_DB_MIN} max={CLIP_GAIN_DB_MAX}
+                step={CLIP_GAIN_DB_STEP} value={selectedClip.gainDb}
+                onChange={(event) => {
+                  const value = event.target.valueAsNumber;
+                  if (Number.isFinite(value)) onChange(applyClipGainEdit(mix, selected.trackId, selectedClip.id, value));
+                }} />
+            </label>
           </div>
 
           <div className="btn-row">
@@ -1982,8 +2019,20 @@ export function ClipTimeline({
             >
               {t("clips.markerAtClip")}
             </button>
+            {selectedTrack && selectedTrack.role.toLowerCase() !== "midi" && selectedClip.takeActive !== false &&
+              selectedClip.sourcePath && selectedClip.durationMs > 0 && onTranscribeClip && (
+                <button type="button" className="btn" onClick={() => onTranscribeClip(selectedTrack)}>
+                  {t("clips.inspectorMidi")}
+                </button>
+              )}
           </div>
-        </div>
+          </fieldset>
+          {passage && passage.takes.length > 0 && (passageCompatible ? (
+            <ClipPassageEditor key={selectedClip.id} projectId={passage.projectId}
+              mixId={mix.id} clip={selectedClip} takes={passage.takes} takeLabels={passage.labels}
+              playheadMs={currentTimeMs} busy={clipActionsBusy} onReplace={passage.onReplace} />
+          ) : <p className="hint">{t("passage.incompatible")}</p>)}
+        </details>
       )}
 
       {error && <ErrorNotice message={error} />}

@@ -1920,6 +1920,17 @@ pub fn list_generations(id: String) -> Result<Vec<GenerationSummary>, String> {
     Ok(out)
 }
 
+#[tauri::command]
+pub async fn generation_audio_duration(id: String, generation_id: String) -> Result<i64, String> {
+    tokio::task::spawn_blocking(move || {
+        let folder = project_folder(&id);
+        let source = super::shared::published_generation_wav(&folder, &generation_id)?;
+        wav_duration_ms(&source)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 /// Artefacts résolus pour une continuation mid-song (`semantic_prefix_file`).
 #[derive(Debug)]
 pub(crate) struct ResolvedSemanticPrefix {

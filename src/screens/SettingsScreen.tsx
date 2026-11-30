@@ -23,6 +23,7 @@ import { CommercialEnginesPanel } from "../components/CommercialEnginesPanel";
 import { HobbyEnginesPanel } from "../components/HobbyEnginesPanel";
 import { useAppStore } from "../store/appStore";
 import { profileLocale, setAppLocale, t, type AppLocale } from "../ui/i18n";
+import { APP_THEMES, getAppTheme, setAppTheme } from "../ui/theme";
 
 type SettingsPage =
   | "home"
@@ -52,6 +53,7 @@ export function SettingsScreen() {
     return null;
   };
   const [page, setPage] = useState<SettingsPage>(captureSettingsPage() ?? useAppStore.getState().settingsInitialPage);
+  const [theme, setTheme] = useState(getAppTheme);
   const [loraProbe, setLoraProbe] = useState<LoraTrainerProbe | null>(null);
   const [loraProbing, setLoraProbing] = useState(true);
   const [loraPanelStatus, setLoraPanelStatus] =
@@ -146,6 +148,38 @@ export function SettingsScreen() {
       {page === "home" && (
         <>
           <nav className="settings-card-grid" aria-label={t("settings.title")}>
+            <details className="settings-appearance">
+              <summary className="settings-card">
+                <SettingsRowContent
+                  title={t("settings.appearance.title")}
+                  description={t("settings.appearance.description")}
+                  value={t(`settings.theme.${theme}`)}
+                />
+              </summary>
+              <fieldset className="settings-theme-group">
+                <legend className="sr-only">{t("settings.appearance.theme")}</legend>
+                <div className="settings-theme-options">
+                  {APP_THEMES.map((option) => (
+                    <label key={option} className="settings-theme-option">
+                      <input
+                        type="radio"
+                        name="app-theme"
+                        value={option}
+                        checked={theme === option}
+                        onChange={() => {
+                          setAppTheme(option);
+                          setTheme(option);
+                        }}
+                      />
+                      <span className="settings-theme-swatch" data-theme={option} aria-hidden="true">
+                        <span />
+                      </span>
+                      <span>{t(`settings.theme.${option}`)}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            </details>
             <SettingsCard
               title={pageTitle.model}
               description={t("settings.card.model")}
@@ -375,11 +409,27 @@ function SettingsCard({
 }) {
   return (
     <button type="button" className="settings-card" onClick={onClick}>
-      <strong>{title}</strong>
-      <span className="settings-card-description">{description}</span>
-      <span className="settings-card-value">{value}</span>
-      <span className="settings-card-open">{t("settings.openPage")}</span>
+      <SettingsRowContent title={title} description={description} value={value} />
     </button>
+  );
+}
+
+function SettingsRowContent({ title, description, value }: {
+  title: string;
+  description: string;
+  value: string;
+}) {
+  return (
+    <>
+      <span className="settings-card-copy">
+        <strong>{title}</strong>
+        <span className="settings-card-description">{description}</span>
+      </span>
+      <span className="settings-card-value">{value}</span>
+      <svg className="settings-card-chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <path d="m8 5 5 5-5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </>
   );
 }
 

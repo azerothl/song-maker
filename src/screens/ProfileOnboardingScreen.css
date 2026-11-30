@@ -59,7 +59,7 @@
 }
 
 .profile-card.is-last-used {
-  border-color: #7a6ea1;
+  border-color: var(--line2);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-2) 35%, transparent);
 }
 

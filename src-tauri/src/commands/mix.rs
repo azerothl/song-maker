@@ -13,6 +13,7 @@ use crate::pins::BIT_DEPTH;
 use base64::Engine as _;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use tauri::Manager;
 
 /// Validate optional pack (`folder` | `zip`). `None` = leave files in project exports only.
 fn normalize_export_pack(pack: Option<&str>) -> Result<Option<String>, String> {
@@ -285,6 +286,121 @@ pub fn update_mix(
     atomic_write_json(&path, &mix)?;
     // La lecture live est Web Audio (stems / prise). Le rendu 24 bits reste pour l’export.
     Ok(mix)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceClipPassage {
+    mix_id: String,
+    track_id: String,
+    clip_id: String,
+    source_sha256: String,
+    generation_id: String,
+    start_ms: i64,
+    duration_ms: i64,
+    alternate_start_ms: i64,
+}
+
+#[tauri::command]
+pub async fn replace_clip_passage(
+    app: tauri::AppHandle,
+    id: String,
+    request: ReplaceClipPassage,
+) -> Result<MixDoc, String> {
+    tokio::task::spawn_blocking(move || {
+        let folder = project_folder(&id);
+        let lock = crate::project_transaction::lock_for(&folder);
+        let _guard = lock.lock();
+        let project = load_project(&folder)?;
+        if project.active_mix_id.as_deref() != Some(request.mix_id.as_str()) {
+            return Err("PASSAGE_CLIP_CHANGED".into());
+        }
+        let mix_path = folder
+            .join("mixes")
+            .join(format!("{}.json", request.mix_id));
+        let mut mix: MixDoc = serde_json::from_reader(
+            std::fs::File::open(&mix_path).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| error.to_string())?;
+        let previous = serde_json::to_value(&mix).map_err(|error| error.to_string())?;
+        let track = mix
+            .tracks
+            .iter_mut()
+            .find(|track| track.id == request.track_id)
+            .ok_or("PASSAGE_CLIP_CHANGED")?;
+        if track.locked
+            || track.ai_separated
+            || track.role.eq_ignore_ascii_case("midi")
+            || track.clips.len() != 1
+        {
+            return Err("PASSAGE_INCOMPATIBLE_CLIP".into());
+        }
+        let clip = &mut track.clips[0];
+        if clip.id != request.clip_id || clip.source_sha256 != request.source_sha256 {
+            return Err("PASSAGE_CLIP_CHANGED".into());
+        }
+        if !clip.take_active
+            || clip.take_group_id.is_some()
+            || (clip.processing_enabled
+                && (clip.follow_project_tempo
+                    || (clip.time_stretch_ratio - 1.0).abs() > 0.0001
+                    || clip.pitch_semitones.abs() > 0.0001))
+        {
+            return Err("PASSAGE_INCOMPATIBLE_CLIP".into());
+        }
+        if request.start_ms < 0
+            || request.alternate_start_ms < 0
+            || request.duration_ms < 50
+            || request.start_ms.saturating_add(request.duration_ms) > clip.duration_ms
+        {
+            return Err("PASSAGE_OUT_OF_BOUNDS".into());
+        }
+        let position = clip
+            .offset_ms
+            .checked_add(request.start_ms)
+            .filter(|position| *position >= 0)
+            .ok_or("PASSAGE_OUT_OF_BOUNDS")?;
+        let original = crate::mix::resolve_clip_path(&folder, clip);
+        let alternate = super::shared::published_generation_wav(&folder, &request.generation_id)?;
+        let root = folder.canonicalize().map_err(|error| error.to_string())?;
+        let original = original.canonicalize().map_err(|error| error.to_string())?;
+        let alternate = alternate
+            .canonicalize()
+            .map_err(|error| error.to_string())?;
+        if !original.starts_with(&root) || !alternate.starts_with(&root) || original == alternate {
+            return Err("PASSAGE_INCOMPATIBLE_CLIP".into());
+        }
+        let relative_path = format!("user-audio/passage-{}.wav", uuid::Uuid::new_v4());
+        let output = folder.join(&relative_path);
+        ensure_dir(&folder.join("user-audio")).map_err(|error| error.to_string())?;
+        let hash = (|| {
+            crate::mix::splice_wave_section(
+                &original,
+                &alternate,
+                position,
+                request.alternate_start_ms,
+                request.duration_ms,
+                &output,
+            )?;
+            crate::hashutil::sha256_file(&output)
+        })();
+        clip.source_sha256 = match hash {
+            Ok(value) => value,
+            Err(error) => {
+                let _ = std::fs::remove_file(&output);
+                return Err(error);
+            }
+        };
+        clip.source_path = relative_path;
+        if let Err(error) = atomic_write_json(&mix_path, &mix) {
+            let _ = std::fs::remove_file(&output);
+            return Err(error);
+        }
+        push_undo(&app.state::<AppState>(), &id, previous);
+        Ok(mix)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 fn apply_track_updates(

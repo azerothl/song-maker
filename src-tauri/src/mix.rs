@@ -286,12 +286,83 @@ fn fade_gain(pos_in_clip: usize, duration_samples: usize, fade_in: usize, fade_o
     g.clamp(0.0, 1.0)
 }
 
-fn resolve_clip_path(project_root: &Path, clip: &Clip) -> PathBuf {
+pub(crate) fn resolve_clip_path(project_root: &Path, clip: &Clip) -> PathBuf {
     if Path::new(&clip.source_path).is_absolute() {
         PathBuf::from(&clip.source_path)
     } else {
         project_root.join(&clip.source_path)
     }
+}
+
+/// Save a new stereo source. Samples outside the replaced range retain their
+/// decoded values, and the short ramps are contained within the replaced range.
+pub(crate) fn splice_wave_section(
+    original: &Path,
+    alternate: &Path,
+    target_ms: i64,
+    alternate_ms: i64,
+    duration_ms: i64,
+    output: &Path,
+) -> Result<(), String> {
+    let (mut left, mut right, rate) = read_stereo_f32(original)?;
+    let (alt_left, alt_right, alt_rate) = read_stereo_f32(alternate)?;
+    if rate != SAMPLE_RATE || alt_rate != rate {
+        return Err("PASSAGE_SAMPLE_RATE".into());
+    }
+    splice_samples(
+        &mut left,
+        &alt_left,
+        ms_to_samples(target_ms),
+        ms_to_samples(alternate_ms),
+        ms_to_samples(duration_ms),
+    )?;
+    splice_samples(
+        &mut right,
+        &alt_right,
+        ms_to_samples(target_ms),
+        ms_to_samples(alternate_ms),
+        ms_to_samples(duration_ms),
+    )?;
+    let mut writer = WavWriter::create(
+        output,
+        WavSpec {
+            channels: 2,
+            sample_rate: rate,
+            bits_per_sample: 32,
+            sample_format: SampleFormat::Float,
+        },
+    )
+    .map_err(|error| error.to_string())?;
+    for (l, r) in left.into_iter().zip(right) {
+        writer.write_sample(l).map_err(|error| error.to_string())?;
+        writer.write_sample(r).map_err(|error| error.to_string())?;
+    }
+    writer.finalize().map_err(|error| error.to_string())
+}
+
+fn splice_samples(
+    target: &mut [f32],
+    source: &[f32],
+    start: usize,
+    from: usize,
+    len: usize,
+) -> Result<(), String> {
+    if len == 0
+        || len > target.len().saturating_sub(start)
+        || len > source.len().saturating_sub(from)
+    {
+        return Err("PASSAGE_OUT_OF_BOUNDS".into());
+    }
+    let ramp = ms_to_samples(8).min(len / 2).max(1);
+    for (index, (sample, alternate)) in target[start..start + len]
+        .iter_mut()
+        .zip(&source[from..from + len])
+        .enumerate()
+    {
+        let blend = (index.min(len - 1 - index) as f32 / ramp as f32).min(1.0);
+        *sample = *sample * (1.0 - blend) + alternate * blend;
+    }
+    Ok(())
 }
 
 fn read_stereo_f32(path: &Path) -> Result<(Vec<f32>, Vec<f32>, u32), String> {
@@ -706,6 +777,25 @@ pub fn wav_duration_ms(path: &Path) -> Result<i64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn passage_splice_preserves_samples_and_rejects_out_of_bounds() {
+        let mut original = vec![0.25; 2_400];
+        let alternate = vec![-0.5; 2_400];
+        let start = 480;
+        let length = 1_440;
+        splice_samples(&mut original, &alternate, start, 240, length).unwrap();
+        assert!(original[..start].iter().all(|sample| *sample == 0.25));
+        assert!(original[start + length..]
+            .iter()
+            .all(|sample| *sample == 0.25));
+        assert_eq!(original[start], 0.25);
+        assert_eq!(original[start + length - 1], 0.25);
+        assert_eq!(original[start + length / 2], -0.5);
+        let before_bad_edit = original.clone();
+        assert!(splice_samples(&mut original, &alternate, start, 2300, length).is_err());
+        assert_eq!(original, before_bad_edit);
+    }
 
     #[test]
     fn fade_rampe_debut_et_fin() {

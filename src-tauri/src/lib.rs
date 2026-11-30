@@ -197,6 +197,7 @@ pub fn run() {
             commands::generation::render_from_generation,
             commands::generation::download_cache_file,
             commands::generation::list_generations,
+            commands::generation::generation_audio_duration,
             // Séparation de stems
             commands::separation::start_separation,
             commands::separation::load_separation_info,
@@ -208,6 +209,7 @@ pub fn run() {
             commands::mix::add_empty_midi_track,
             commands::mix::remove_empty_midi_track,
             commands::mix::update_mix,
+            commands::mix::replace_clip_passage,
             commands::mix::undo_mix,
             commands::mix::redo_mix,
             commands::mix::save_mix_version,

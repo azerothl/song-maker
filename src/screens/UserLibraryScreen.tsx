@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { LibraryTrackPlayer } from "../components/LibraryTrackPlayer";
 import { api } from "../lib/api";
 import { useUserLibrary } from "../lib/useUserLibrary";
@@ -25,6 +25,7 @@ export function UserLibraryScreen() {
   const setError = useAppStore((s) => s.setError);
   const { library, commit, loaded: libraryLoaded, saving: librarySaving } = useUserLibrary(activeProfileId, setError);
   const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
   const [playlistFilter, setPlaylistFilter] = useState<string | null>(null);
   const [audioPaths, setAudioPaths] = useState<Record<string, string | null>>({});
   const [trackDetails, setTrackDetails] = useState<Record<string, LibraryTrackDetails>>({});
@@ -187,7 +188,7 @@ export function UserLibraryScreen() {
   return (
     <section className="panel library user-library">
       <header className="panel-header">
-        <div>
+        <div className="workspace-page-title">
           <h1 className="song-title-with-badge">
             {t("nav.library")}
             <ProfileKindBadge />
@@ -200,13 +201,16 @@ export function UserLibraryScreen() {
       </header>
 
       <div className="user-library-toolbar">
-        <input
-          className="search"
-          type="search"
-          placeholder={t("library.search")}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
+        <label className="workspace-search">
+          <span>{t("library.search.label")}</span>
+          <input
+            ref={searchRef}
+            className="search"
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
         <nav className="playlist-filters" aria-label={t("library.playlists")}>
           <button
             type="button"
@@ -241,7 +245,21 @@ export function UserLibraryScreen() {
         </nav>
       </div>
 
-      {visibleTracks.length === 0 ? (
+      {visibleTracks.length === 0 && library.tracks.length > 0 && query.trim() ? (
+        <div className="user-library-empty">
+          <h2>{t("library.search.empty")}</h2>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              setQuery("");
+              searchRef.current?.focus();
+            }}
+          >
+            {t("search.clear")}
+          </button>
+        </div>
+      ) : visibleTracks.length === 0 ? (
         <div className="user-library-empty">
           <h2>{library.tracks.length === 0 ? t("library.emptySavedTitle") : t("library.emptyPlaylistTitle")}</h2>
           <p>{library.tracks.length === 0 ? t("library.emptySavedBody") : t("library.emptyPlaylistBody")}</p>

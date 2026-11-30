@@ -508,6 +508,10 @@ export const api = {
     }),
   listGenerations: (id: string) =>
     invoke<GenerationSummary[]>("list_generations", { id }),
+  generationAudioDuration: (id: string, generationId: string) =>
+    invoke<number>("generation_audio_duration", { id, generationId }),
+  replaceClipPassage: (id: string, request: import("./types").ClipPassageRequest) =>
+    invoke<MixDoc>("replace_clip_passage", { id, request }),
   generationWaveform: (id: string, genId: string) =>
     invoke<{ peaks: number[]; duration: number }>("generation_waveform", { id, genId }),
   readScoreAbc: (id: string, genId: string) =>

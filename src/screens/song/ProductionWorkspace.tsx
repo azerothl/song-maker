@@ -120,6 +120,8 @@ type ProductionWorkspaceProps = {
   onImportUserAudio: () => Promise<void>;
   onAddMidiTrack?: () => void;
   onEditMidiTrack?: (trackId: string, trackName: string, openVst3Settings?: boolean) => void;
+  onAddActiveTake?: () => void;
+  passage?: import("../../components/ClipTimeline").ClipPassageOptions;
   onSeparate: () => Promise<void>;
   onRevertSeparation?: () => void;
   onUserTrackAdded: (next: MixDoc) => Promise<void>;
@@ -205,6 +207,8 @@ export function ProductionWorkspace({
   onImportUserAudio,
   onAddMidiTrack,
   onEditMidiTrack,
+  onAddActiveTake,
+  passage,
   onSeparate,
   onRevertSeparation,
   onUserTrackAdded,
@@ -579,26 +583,11 @@ export function ProductionWorkspace({
         />
         <div
           className="production-main-toolbar"
-          role="toolbar"
-          aria-label={t("production.edit.title")}
+          role="group"
+          aria-label={t("nav.studio")}
         >
           <ClipEditToolbar editTool={editTool} onEditToolChange={setEditTool} />
           <div className="production-main-toolbar-actions">
-            {studioMode && onOpenAssistant && (
-              <button type="button" className="btn production-assistant-trigger" onClick={onOpenAssistant}>
-                {t("studio.assistant.open")}
-              </button>
-            )}
-            <button
-              type="button"
-              className="btn production-separate-trigger"
-              data-testid="production-separate-trigger"
-              disabled={separateDisabled}
-              aria-describedby={separateDisabledReason ? "production-separate-reason" : undefined}
-              onClick={(event) => openSeparateFrom(event.currentTarget)}
-            >
-              {hasAiStems ? t("separate.again") : t("separate.button")}
-            </button>
             <ProductionAddTrackMenu
               busy={busy}
               importingAudio={importingAudio}
@@ -616,6 +605,21 @@ export function ProductionWorkspace({
                   : undefined
               }
             />
+            {studioMode && onOpenAssistant && (
+              <button type="button" className="btn production-assistant-trigger" onClick={onOpenAssistant}>
+                {t("studio.assistant.open")}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn production-separate-trigger"
+              data-testid="production-separate-trigger"
+              disabled={separateDisabled}
+              aria-describedby={separateDisabledReason ? "production-separate-reason" : undefined}
+              onClick={(event) => openSeparateFrom(event.currentTarget)}
+            >
+              {hasAiStems ? t("separate.again") : t("separate.button")}
+            </button>
             {mix ? (
               <ExportDialog
                 project={project}
@@ -1032,6 +1036,9 @@ export function ProductionWorkspace({
                   sourceDurationMsByTrack={sourceDurationMsByTrack}
                   scoreDocument={scoreDocument}
                   onEditMidiTrack={onEditMidiTrack}
+                  onTranscribeClip={studioMode ? onTranscribeBasicPitch : undefined}
+                  clipActionsBusy={busy || Boolean(transcribingTrackId)}
+                  passage={studioMode ? passage : undefined}
                   projectTempoBpm={project.tempoBpm} projectMeter={project.meter ?? null}
                   currentTimeMs={(playback?.current ?? 0)*1000} onSeek={playback?.seek}
                   clipViewPrefs={clipViewPrefs} onClipViewPrefsChange={patchClipViewPrefs}
@@ -1515,6 +1522,11 @@ export function ProductionWorkspace({
                 <div className="studio-empty-lane-content">
                   <strong>{t("production.studio.empty.title")}</strong>
                   <span>{t("production.studio.empty.hint")}</span>
+                  {onAddActiveTake && (
+                    <button type="button" className="btn" disabled={busy} onClick={onAddActiveTake}>
+                      {t("takes.addToArrangement")}
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
