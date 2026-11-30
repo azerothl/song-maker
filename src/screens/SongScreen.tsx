@@ -3,6 +3,7 @@ import { generationErrorMessage } from "../lib/generationError";
 import { presentGlobalError } from "../lib/errorPresentation";
 import { handleRovingTabListKeyDown } from "../lib/rovingTabList";
 import { TakePreviewPlayer } from "../components/TakePreviewPlayer";
+import { RecentTakePanel } from "../components/RecentTakePanel";
 import { BatchGenerationPanel } from "../components/BatchGenerationPanel";
 import { buildGenerationPayload, loadRemotePrefs, runRemoteGenerationToProject } from "../lib/remoteGenerate";
 import { CreateWorkspace } from "./song/CreateWorkspace";
@@ -37,7 +38,8 @@ import { VersionsWorkspace } from "./song/VersionsWorkspace";
 import { StudioAssistantWorkspace } from "./song/StudioAssistantWorkspace";
 import type { BuiltRemotePayload, RemoteWorkerPreferences } from "@song-maker/remote-worker";
 import { LORA_PACK_CATALOG } from "@song-maker/lora-packs";
-import type { FormInput, MixDoc, MixTrack, SeparationInfo } from "../lib/types";
+import type { ClipPassageRequest, FormInput, MixDoc, MixTrack, SeparationInfo } from "../lib/types";
+import { assignTakeOrdinals, resolveTakeTitle } from "../lib/versionHistory";
 import { packLibraryState } from "../lib/loraLibrary";
 import {
   advancedSettingsSummary,
@@ -234,6 +236,9 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
     useState<ScoreDocument | null>(null);
   const saveTimer = useRef<number | null>(null);
   const mixTimer = useRef<number | null>(null);
+  const queuedMixWrite = useRef<{ id: string; mix: MixDoc } | null>(null);
+  const mixWrite = useRef(Promise.resolve());
+  const replacingPassage = useRef(false);
   const canCancelCurrentJob = Boolean(
     project &&
       job?.projectId === project.id &&
@@ -771,22 +776,17 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
         }
         void onGenerate();
       }
-      if (mod && e.key === "z" && !e.shiftKey) {
+      if (mod && e.key === "z" && !e.shiftKey && !busy) {
         e.preventDefault();
         setMixPreview(null);
-        const overlayRestored = undoProductionOverlay();
-        void api.undoMix(project.id).then((m) => {
-          if (m) setMix(m);
-          else if (!overlayRestored) {
-            /* nothing to undo */
-          }
-        });
+        undoProductionOverlay();
+        void restoreMixHistory(project.id, "undo");
       }
-      if (mod && e.shiftKey && e.key.toLowerCase() === "z") {
+      if (mod && e.shiftKey && e.key.toLowerCase() === "z" && !busy) {
         e.preventDefault();
         setMixPreview(null);
         redoProductionOverlay();
-        void api.redoMix(project.id).then((m) => m && setMix(m));
+        void restoreMixHistory(project.id, "redo");
       }
     };
     window.addEventListener("keydown", onKey);
@@ -794,6 +794,91 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
   });
 
   if (!project) return null;
+
+  const readyTakes = generations.filter((take) => take.state === "generated" && take.audioPath);
+  const takeOrdinals = assignTakeOrdinals(generations);
+  const takeLabels = Object.fromEntries(readyTakes.map(({ id }) => [
+    id, resolveTakeTitle(id, takeOrdinals.get(id) ?? 0, project.generationNames),
+  ]));
+  const activeAudioTake = readyTakes.find((take) => take.id === project.activeGenerationId);
+
+  async function addActiveTakeToArrangement() {
+    if (!project || !activeAudioTake || busy) return;
+    setBusy(true);
+    try {
+      await flushMixUpdate();
+      await api.importGenerationAsUserTrack(project.id, activeAudioTake.id, takeLabels[activeAudioTake.id]);
+      if (useAppStore.getState().project?.id === project.id) await refreshStudioProject();
+    } catch (error) {
+      setError(String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function replaceClipPassage(request: ClipPassageRequest) {
+    if (!project || replacingPassage.current || busy) throw new Error(t("passage.unavailable"));
+    replacingPassage.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      await flushMixUpdate();
+      const next = await api.replaceClipPassage(project.id, request);
+      await applyMixAndRefreshSources(project.id, next);
+      setMixSavedAt(new Date());
+    } catch (error) {
+      const msg = String(error);
+      const label = msg.includes("PASSAGE_CLIP_CHANGED") ? t("passage.changed")
+        : msg.includes("PASSAGE_OUT_OF_BOUNDS") ? t("passage.bounds")
+        : msg.includes("PASSAGE_INCOMPATIBLE_CLIP") || msg.includes("PASSAGE_SAMPLE_RATE") ? t("passage.incompatible")
+        : msg;
+      setError(label);
+      throw new Error(label);
+    } finally {
+      replacingPassage.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function applyMixAndRefreshSources(id: string, next: MixDoc) {
+    if (useAppStore.getState().project?.id !== id) return;
+    setMixPreview(null);
+    setMix(next);
+    if (midiTrackMix) setMidiTrackMix(next);
+    const sources = await api.playbackSources(id).catch(() => null);
+    if (useAppStore.getState().project?.id === id && useAppStore.getState().mix === next) {
+      useAppStore.setState({ playbackSources: sources });
+    }
+  }
+
+  async function restoreMixHistory(id: string, direction: "undo" | "redo") {
+    try {
+      await flushMixUpdate();
+      const restored = direction === "undo" ? await api.undoMix(id) : await api.redoMix(id);
+      if (restored) await applyMixAndRefreshSources(id, restored);
+    } catch (error) {
+      setError(String(error));
+    }
+  }
+
+  async function openTakeInStudio(generationId: string) {
+    if (!project || busy) return;
+    if (project.activeGenerationId !== generationId && !window.confirm(t("generations.useHint"))) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (project.activeGenerationId !== generationId) {
+        await api.useGeneration(project.id, generationId);
+        await openProject(project.id, { preserveForm: true });
+        setMidiTrackMix(null);
+      }
+      if (useAppStore.getState().project?.id === project.id) selectWorkspace("production");
+    } catch (error) {
+      setError(String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function onGenerateLocal() {
     if (!project) return;
@@ -1149,17 +1234,26 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
     next: MixDoc | null,
     opts?: { persist?: boolean },
   ) {
-    if (!project || !next) return;
+    if (!project || !next || replacingPassage.current) return;
     const persist = opts?.persist !== false;
     setMixPreview(null);
     setMix(next);
     if (midiTrackMix) setMidiTrackMix(next);
-    if (mixTimer.current) window.clearTimeout(mixTimer.current);
     if (!persist) return;
-    // Persist on gesture end (caller skips persist during knob drag).
-    mixTimer.current = window.setTimeout(() => {
-      void api
-        .updateMix(project.id, {
+    if (mixTimer.current) window.clearTimeout(mixTimer.current);
+    queuedMixWrite.current = { id: project.id, mix: next };
+    mixTimer.current = window.setTimeout(() => { void flushMixUpdate().catch(() => {}); }, 50);
+  }
+
+  function flushMixUpdate() {
+    if (mixTimer.current != null) window.clearTimeout(mixTimer.current);
+    mixTimer.current = null;
+    const queued = queuedMixWrite.current;
+    queuedMixWrite.current = null;
+    if (!queued) return mixWrite.current;
+    const { id, mix: next } = queued;
+    const write = mixWrite.current.catch(() => {}).then(() =>
+      api.updateMix(id, {
           masterGainDb: next.masterGainDb,
           tracks: next.tracks.map((tr: MixTrack) => ({
             id: tr.id,
@@ -1177,14 +1271,16 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
           markers: next.markers ?? [],
           vst3MasterInsert: next.vst3MasterInsert ?? undefined,
           clearVst3MasterInsert: !next.vst3MasterInsert,
-        })
-        .then((m) => {
+      }).then((m) => {
+          if (useAppStore.getState().project?.id !== id || useAppStore.getState().mix !== next) return;
           setMix(m);
           if (midiTrackMix) setMidiTrackMix(m);
           setMixSavedAt(new Date());
-        })
-        .catch((e) => setError(String(e)));
-    }, 50);
+      }),
+    );
+    mixWrite.current = write;
+    void write.catch((error) => setError(String(error)));
+    return write;
   }
 
   async function persistAssistantMix(next: MixDoc) {
@@ -1394,6 +1490,11 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
             }
             showInstrumentalPackGuidance={settings?.generationEngine === "yue2"}
             showFormErrors={showFormErrors}
+            recentTake={
+              <RecentTakePanel key={project.id} project={project} generations={generations}
+                busy={busy} candidateCount={candidateCount} onCandidateCount={setCandidateCount}
+                onGenerateBatch={onGenerateBatch} onOpenStudio={(id) => void openTakeInStudio(id)} />
+            }
           />
         )}
 
@@ -1437,6 +1538,9 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
             mix={displayedMix}
             onExport={onExport}
             onImportUserAudio={onImportUserAudio}
+            onAddActiveTake={activeAudioTake ? () => void addActiveTakeToArrangement() : undefined}
+            passage={{ projectId: project.id, takes: readyTakes.filter((take) => take.id !== project.activeGenerationId),
+              labels: takeLabels, onReplace: replaceClipPassage }}
             onAddMidiTrack={() => void onAddMidiTrack()}
             onEditMidiTrack={onEditMidiTrack}
             onConvertMidiTrackToAudio={(trackId) => void onConvertMidiTrackToAudio(trackId)}

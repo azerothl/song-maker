@@ -100,6 +100,17 @@ export type MixClip = {
   takeActive?: boolean;
 };
 
+export type ClipPassageRequest = {
+  mixId: string;
+  trackId: string;
+  clipId: string;
+  sourceSha256: string;
+  generationId: string;
+  startMs: number;
+  durationMs: number;
+  alternateStartMs: number;
+};
+
 export type MixTrack = {
   id: string;
   role: string;

@@ -82,6 +82,7 @@ export function ClipEditToolbar({
     >
       {CLIP_EDIT_TOOLS.map((tool) => {
         const shortcut = TOOL_SHORTCUT[tool];
+        const label = t(`production.edit.${tool}`);
         return (
           <button
             key={tool}
@@ -90,12 +91,13 @@ export function ClipEditToolbar({
             aria-pressed={editTool === tool}
             tabIndex={editTool === tool ? 0 : -1}
             aria-keyshortcuts={shortcut}
+            title={`${label} (${shortcut})`}
             onClick={() => onEditToolChange(tool)}
           >
             <span className="clip-edit-tool-check" aria-hidden="true">
               {editTool === tool ? "✓" : ""}
             </span>
-            <span>{t(`production.edit.${tool}`)}</span>
+            <span>{label}</span>
             <kbd aria-hidden="true">{shortcut}</kbd>
           </button>
         );

@@ -5,8 +5,26 @@ import { t } from "../ui/i18n";
 export const TAKE_PREVIEW_PLAY_EVENT = "song-maker:take-preview-play";
 
 /** Audition a take without changing the project's active generation or mix. */
-export function TakePreviewPlayer({ audioPath, label }: { audioPath: string; label: string }) {
+export function TakePreviewPlayer({
+  audioPath,
+  label,
+  start = 0,
+  end,
+  loop = false,
+  volume = 1,
+  autoPlay = false,
+}: {
+  audioPath: string;
+  label: string;
+  start?: number;
+  end?: number;
+  loop?: boolean;
+  volume?: number;
+  autoPlay?: boolean;
+}) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const rangeRef = useRef({ start, end });
+  rangeRef.current = { start, end };
   const [failedPath, setFailedPath] = useState<string | null>(null);
 
   useEffect(() => {
@@ -20,16 +38,29 @@ export function TakePreviewPlayer({ audioPath, label }: { audioPath: string; lab
     const position = audio.currentTime;
     audio.pause();
     const loaded = () => {
-      if (position > 0 && Number.isFinite(audio.duration)) {
-        audio.currentTime = Math.min(position, Math.max(0, audio.duration - 0.01));
+      if (Number.isFinite(audio.duration)) {
+        const range = rangeRef.current;
+        const limit = Math.min(range.end ?? audio.duration, audio.duration);
+        const desired = position >= range.start && position < limit ? position : range.start;
+        audio.currentTime = Math.min(desired, Math.max(0, audio.duration - 0.01));
       }
-      if (resume) void audio.play().catch(() => setFailedPath(audioPath));
+      if (resume || autoPlay) void audio.play().catch(() => {});
     };
     audio.addEventListener("loadedmetadata", loaded, { once: true });
     audio.src = url;
     audio.load();
     return () => audio.removeEventListener("loadedmetadata", loaded);
-  }, [audioPath]);
+  }, [audioPath, autoPlay]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.volume = volume;
+    if (audio.readyState > 0 && start < audio.duration &&
+        (audio.currentTime < start || (end !== undefined && audio.currentTime >= end))) {
+      audio.currentTime = start;
+    }
+  }, [start, end, volume]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -51,8 +82,25 @@ export function TakePreviewPlayer({ audioPath, label }: { audioPath: string; lab
         preload="metadata"
         aria-label={t("candidates.listenNamed", { name: label })}
         onPlay={() => {
+          const audio = audioRef.current;
+          if (audio && start < audio.duration &&
+              (audio.currentTime < start || (end !== undefined && audio.currentTime >= end))) {
+            audio.currentTime = start;
+          }
           setFailedPath(null);
           window.dispatchEvent(new CustomEvent(TAKE_PREVIEW_PLAY_EVENT, { detail: audioRef.current }));
+        }}
+        onTimeUpdate={() => {
+          const audio = audioRef.current;
+          if (!audio || end === undefined || audio.currentTime < end) return;
+          if (!loop) audio.pause();
+          audio.currentTime = start;
+        }}
+        onEnded={() => {
+          const audio = audioRef.current;
+          if (!audio || !loop || start >= audio.duration) return;
+          audio.currentTime = start;
+          void audio.play().catch(() => {});
         }}
         onError={() => setFailedPath(audioPath)}
       />

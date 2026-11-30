@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ProjectSyncPanel } from "../components/ProjectSyncPanel";
 import { api } from "../lib/api";
 import { exportProjectAudio } from "../lib/exportMix";
 import { useAppStore } from "../store/appStore";
 import { ProfileKindBadge } from "../components/ProfileKindBadge";
-import { t } from "../ui/i18n";
+import { profileLocale, t } from "../ui/i18n";
 import { useUserLibrary } from "../lib/useUserLibrary";
 import { libraryTrackKey } from "../lib/userLibrary";
 
@@ -18,7 +18,10 @@ function formatDuration(ms?: number | null): string {
 
 function formatUpdated(iso: string): string {
   try {
-    return new Date(iso).toLocaleString("fr-FR");
+    return new Date(iso).toLocaleString(profileLocale() === "fr" ? "fr-FR" : "en", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
   } catch {
     return iso;
   }
@@ -40,13 +43,15 @@ export function ProjectsScreen() {
   const setError = useAppStore((s) => s.setError);
   const { library, commit: commitLibrary, loaded: libraryLoaded, saving: librarySaving } = useUserLibrary(activeProfileId, setError);
   const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  const search = query.trim();
   const [menuId, setMenuId] = useState<string | null>(null);
   const [syncProjectId, setSyncProjectId] = useState<string | null>(null);
   const savedTracks = library.tracks;
 
   useEffect(() => {
-    void refreshLibrary(query || undefined);
-  }, [query, refreshLibrary]);
+    void refreshLibrary(search || undefined);
+  }, [search, refreshLibrary]);
 
   async function onNew() {
     const title = window.prompt(t("projects.newNamePrompt"));
@@ -64,7 +69,7 @@ export function ProjectsScreen() {
     if (!title) return;
     try {
       await api.renameProject(id, title);
-      await refreshLibrary(query || undefined);
+      await refreshLibrary(search || undefined);
     } catch (e) {
       setError(String(e));
     }
@@ -76,7 +81,7 @@ export function ProjectsScreen() {
       await api.deleteProject(id);
       const tracks = library.tracks.filter((track) => track.projectId !== id);
       await commitLibrary({ ...library, tracks });
-      await refreshLibrary(query || undefined);
+      await refreshLibrary(search || undefined);
     } catch (e) {
       setError(String(e));
     }
@@ -94,26 +99,46 @@ export function ProjectsScreen() {
   return (
     <div className="panel library">
       <header className="panel-header">
-        <h1 className="song-title-with-badge">
-          {t("nav.projects")}
-          <ProfileKindBadge />
-        </h1>
+        <div className="workspace-page-title">
+          <h1 className="song-title-with-badge">
+            {t("nav.projects")}
+            <ProfileKindBadge />
+          </h1>
+          <p className="hint">{t("projects.intro")}</p>
+        </div>
         <div className="library-header-actions">
           <button type="button" className="btn primary" onClick={() => void onNew()}>
             {t("projects.new")}
           </button>
         </div>
       </header>
-      <input
-        className="search"
-        placeholder={t("library.search")}
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-      />
+      <label className="workspace-search">
+        <span>{t("projects.search")}</span>
+        <input
+          ref={searchRef}
+          type="search"
+          className="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      </label>
       {projects.length === 0 ? (
         <div className="user-library-empty">
-          <h2>{t("projects.emptyTitle")}</h2>
-          <p>{t("projects.emptyBody")}</p>
+          <h2>{t(search ? "projects.search.empty" : "projects.emptyTitle")}</h2>
+          {search ? (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setQuery("");
+                searchRef.current?.focus();
+              }}
+            >
+              {t("search.clear")}
+            </button>
+          ) : (
+            <p>{t("projects.emptyBody")}</p>
+          )}
         </div>
       ) : (
         <table className="library-table">

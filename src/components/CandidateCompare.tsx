@@ -3,12 +3,13 @@ import {
   type CandidateCompareView,
   type GenerationCandidate,
 } from "@song-maker/score-engine";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { GenerationSummary } from "../lib/types";
 import { candidateGenerateLabel } from "./candidateLabels";
 import { ErrorNotice } from "./ErrorNotice";
 import { t } from "../ui/i18n";
 import { TakePreviewPlayer } from "./TakePreviewPlayer";
+import { previewRms, readTakePreviewProfile, type TakePreviewProfile } from "../lib/takePreviewLevel";
 
 type Props = {
   generations: GenerationSummary[];
@@ -22,6 +23,8 @@ type Props = {
   takeLabels?: Record<string, string>;
   /** Masque le titre intégré (ex. bloc replié dans Versions). */
   showHeading?: boolean;
+  initialOpen?: boolean;
+  onOpenStudio?: (genId: string) => void;
 };
 
 function toCandidate(
@@ -51,26 +54,73 @@ export function CandidateCompare({
   onUse,
   takeLabels,
   showHeading = true,
+  initialOpen = false,
+  onOpenStudio,
 }: Props) {
   const comparer = useMemo(() => createCandidateComparer(), []);
   const [view, setView] = useState<CandidateCompareView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [start, setStart] = useState(0);
+  const [end, setEnd] = useState<number | null>(null);
+  const [loop, setLoop] = useState(false);
+  const [matchLevel, setMatchLevel] = useState(true);
+  const [profiles, setProfiles] = useState<Record<string, TakePreviewProfile>>({});
+  const candidates = view?.candidates;
 
   const ready = generations.filter((g) => g.state === "generated" && g.audioPath);
   const selectedTake = view?.candidates.find((c) => c.id === view.selectedId);
 
   function openFromReady() {
     setError(null);
-    const candidates = ready
+    const entries = ready
       .slice(-Math.max(2, Math.min(4, ready.length)))
       .map((g) => toCandidate(g, takeLabels))
       .filter((c): c is GenerationCandidate => c !== null);
     try {
-      setView(comparer.openCompare(candidates));
+      const next = comparer.openCompare(entries);
+      const first = next.candidates.find((candidate) => candidate.id === activeId) ?? next.candidates[0];
+      setView(initialOpen && first ? comparer.select(next, first.id) : next);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
   }
+
+  useEffect(() => {
+    if (initialOpen) openFromReady();
+    // Open the current snapshot when entering the comparison.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialOpen]);
+
+  useEffect(() => {
+    if (!candidates?.length) return;
+    const controller = new AbortController();
+    setProfiles({});
+    void (async () => {
+      const result: Record<string, TakePreviewProfile> = {};
+      for (const candidate of candidates) {
+        if (controller.signal.aborted) return;
+        try {
+          result[candidate.id] = await readTakePreviewProfile(candidate.audioPath, controller.signal);
+        } catch {
+          // A candidate can still use the ordinary player if analysis is unavailable.
+        }
+      }
+      if (!controller.signal.aborted) setProfiles(result);
+    })();
+    return () => controller.abort();
+  }, [candidates]);
+
+  const durations = (candidates ?? []).map((candidate) => profiles[candidate.id]?.duration ?? Infinity);
+  const sharedDuration = Math.min(...durations);
+  const rangeStart = Number.isFinite(sharedDuration) ? Math.min(start, Math.max(0, sharedDuration - 0.1)) : start;
+  const rangeEnd = Math.min(end ?? Infinity, sharedDuration);
+  const validRange = rangeEnd > rangeStart;
+  const levels = validRange && Number.isFinite(rangeEnd) && matchLevel
+    ? (candidates ?? []).map(({ id }) => profiles[id] ? previewRms(profiles[id], rangeStart, rangeEnd) : 0)
+    : [];
+  const selectedLevel = levels[candidates?.findIndex(({ id }) => id === selectedTake?.id) ?? -1] ?? 0;
+  const matched = levels.length > 1 && levels.every((level) => level > 0.0001);
+  const volume = matched && selectedLevel > 0 ? Math.min(...levels) / selectedLevel : 1;
 
   return (
     <div className="candidate-compare">
@@ -104,14 +154,14 @@ export function CandidateCompare({
         >
           {candidateGenerateLabel(candidateCount)}
         </button>
-        <button
+        {!initialOpen && <button
           type="button"
           className="btn"
           disabled={ready.length < 2}
           onClick={openFromReady}
         >
           {t("candidates.compare")}
-        </button>
+        </button>}
       </div>
 
       {error && <ErrorNotice message={error} />}
@@ -133,6 +183,7 @@ export function CandidateCompare({
                   <button
                     type="button"
                     className={selected ? "btn active" : "btn"}
+                    aria-pressed={selected}
                     onClick={() => setView(comparer.select(view, c.id))}
                   >
                     {t("candidates.select")}
@@ -140,14 +191,13 @@ export function CandidateCompare({
                   <button
                     type="button"
                     className="btn ghost"
-                    disabled={active}
+                    disabled={busy || (active && !onOpenStudio)}
                     onClick={() => {
-                      if (window.confirm(t("generations.useHint"))) {
-                        onUse(c.id);
-                      }
+                      if (onOpenStudio) onOpenStudio(c.id);
+                      else if (!active && window.confirm(t("generations.useHint"))) onUse(c.id);
                     }}
                   >
-                    {t("generations.use")}
+                    {t(onOpenStudio ? "takes.openStudio" : "generations.use")}
                   </button>
                 </div>
               </li>
@@ -158,14 +208,31 @@ export function CandidateCompare({
 
       {view && view.selectedId && (
         <div>
-        <p className="hint ok">
-          {t("candidates.selected", {
+        <p className="hint">
+          {t(onOpenStudio ? "takes.listening" : "candidates.selected", {
             id:
               view.candidates.find((c) => c.id === view.selectedId)?.label ??
               view.selectedId,
           })}
         </p>
-        {selectedTake && <TakePreviewPlayer audioPath={selectedTake.audioPath} label={selectedTake.label ?? selectedTake.id} />}
+        <div className="take-range">
+          <label>{t("takes.rangeStart")}
+            <input type="number" min={0} step={0.25} value={start}
+              onChange={(event) => setStart(Math.max(0, event.target.valueAsNumber || 0))} />
+          </label>
+          <label>{t("takes.rangeEnd")}
+            <input type="number" min={0} step={0.25} value={end ?? ""}
+              placeholder={Number.isFinite(sharedDuration) ? sharedDuration.toFixed(1) : undefined}
+              onChange={(event) => setEnd(Number.isFinite(event.target.valueAsNumber) ? event.target.valueAsNumber : null)} />
+          </label>
+          <label><input type="checkbox" checked={loop} onChange={(event) => setLoop(event.target.checked)} /> {t("takes.loop")}</label>
+          <label><input type="checkbox" checked={matchLevel} onChange={(event) => setMatchLevel(event.target.checked)} /> {t("takes.matchLevel")}</label>
+        </div>
+        {!validRange && <p className="hint" role="status">{t("takes.invalidRange")}</p>}
+        {selectedTake && validRange && (
+          <TakePreviewPlayer audioPath={selectedTake.audioPath} label={selectedTake.label ?? selectedTake.id}
+            start={rangeStart} end={Number.isFinite(rangeEnd) ? rangeEnd : undefined} loop={loop} volume={volume} />
+        )}
         </div>
       )}
       {view && !view.selectedId && (

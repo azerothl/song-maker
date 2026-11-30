@@ -1,4 +1,4 @@
-import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useRef, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { t } from "../../ui/i18n";
 import type { FormInput } from "../../lib/types";
 import type { ScoreGate } from "../../lib/score";
@@ -50,6 +50,7 @@ type CreateWorkspaceProps = {
   showVocalRemovalGuidance: boolean;
   showInstrumentalPackGuidance: boolean;
   showFormErrors: boolean;
+  recentTake?: ReactNode;
 };
 
 export function CreateWorkspace({
@@ -69,6 +70,7 @@ export function CreateWorkspace({
   showVocalRemovalGuidance,
   showInstrumentalPackGuidance,
   showFormErrors,
+  recentTake,
 }: CreateWorkspaceProps) {
   const titleFieldRef = useRef<HTMLInputElement>(null);
   const styleFieldRef = useRef<HTMLTextAreaElement>(null);
@@ -146,6 +148,7 @@ export function CreateWorkspace({
           </p>
         </header>
 
+        {visibleAdvancedSettingsPage === null && recentTake}
         {visibleAdvancedSettingsPage === null && (
           <div className="song-primary-settings song-create-layout">
             <div className="song-create-main">
@@ -233,7 +236,10 @@ export function CreateWorkspace({
               </label>
             </div>
 
-            <aside className="song-create-side">
+            <aside className="song-create-side" aria-labelledby="create-options-heading">
+              <h3 id="create-options-heading" className="song-create-side-title">
+                {t("form.create.options")}
+              </h3>
               <div className="song-create-side-body">
                 <label className="instrumental-choice">
                   <input
@@ -299,9 +305,9 @@ export function CreateWorkspace({
                   </span>
                   <span className="hint">{t("form.advanced.cardHint")}</span>
                   <span className="form-advanced-summary">{advancedSummary}</span>
-                  <span className="form-advanced-entry-action">
-                    {t("settings.openPage")}
-                  </span>
+                  <svg className="form-advanced-entry-chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                    <path d="m8 5 5 5-5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
                 </button>
               </div>
 
@@ -324,10 +330,8 @@ export function CreateWorkspace({
                   >
                     {t("generate.button")}
                   </button>
+                  <kbd className="hint song-create-generate-shortcut">{t("generate.shortcut")}</kbd>
                 </div>
-                <p className="hint song-create-generate-shortcut">
-                  {t("generate.shortcut")}
-                </p>
               </div>
             </aside>
           </div>

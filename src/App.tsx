@@ -324,54 +324,32 @@ export function Sidebar() {
       aria-label={t("nav.sidebar")}
     >
       <div className="sidebar-top">
-        <div className="brand">
-          <span className="brand-mark" aria-hidden="true">♪</span>
-          <span className="brand-name sidebar-label">{t("app.name")}</span>
+        <div className="sidebar-brand-row">
+          <div className="brand">
+            <span className="brand-mark" aria-hidden="true">
+              <Icon><path d="M3 12h2l2.25-6 3.5 12 2.75-9 2 6 1.5-3H21" /></Icon>
+            </span>
+            <span className="brand-name sidebar-label">{t("app.name")}</span>
+          </div>
+          <SidebarRow tip={toggleLabel}>
+            <button
+              type="button"
+              className="sidebar-toggle"
+              onClick={() => toggle(true)}
+              aria-expanded={!collapsed}
+              aria-controls="sidebar"
+              aria-keyshortcuts="Control+B"
+              title={toggleTitle}
+              aria-label={toggleLabel}
+            >
+              {collapsed ? <IconPanelExpand /> : <IconPanelCollapse />}
+            </button>
+          </SidebarRow>
         </div>
         <ProfileSelector collapsed={collapsed} />
-        <SidebarRow
-          tip={
-            collapsed
-              ? `${t("nav.expandMenu")} ${t("nav.shortcutKeys")}`
-              : toggleLabel
-          }
-        >
-          <button
-            type="button"
-            className="sidebar-toggle"
-            onClick={() => toggle(true)}
-            aria-expanded={!collapsed}
-            aria-controls="sidebar"
-            aria-keyshortcuts="Control+B"
-            title={toggleTitle}
-            aria-label={toggleLabel}
-          >
-            {collapsed ? <IconPanelExpand /> : <IconPanelCollapse />}
-            <span className="sidebar-toggle-text">
-              <span className="sidebar-label">{toggleLabel}</span>
-              {!collapsed && (
-                <span className="sidebar-toggle-hint" aria-hidden="true">
-                  <kbd>Ctrl</kbd>+<kbd>B</kbd>
-                </span>
-              )}
-            </span>
-          </button>
-        </SidebarRow>
       </div>
       <div className="sidebar-sep" role="presentation" />
       <nav id="sidebar-nav" aria-label={t("nav.main")}>
-        <SidebarRow tip={t("nav.library")}>
-          <button
-            type="button"
-            className={screen === "library" ? "active" : ""}
-            onClick={() => setScreen("library")}
-            aria-label={t("nav.library")}
-            aria-current={screen === "library" ? "page" : undefined}
-          >
-            <IconLibrary />
-            <span className="sidebar-label">{t("nav.library")}</span>
-          </button>
-        </SidebarRow>
         <SidebarRow tip={t("nav.projects")}>
           <button
             type="button"
@@ -382,6 +360,18 @@ export function Sidebar() {
           >
             <IconProject />
             <span className="sidebar-label">{t("nav.projects")}</span>
+          </button>
+        </SidebarRow>
+        <SidebarRow tip={t("nav.create")}>
+          <button
+            type="button"
+            className={screen === "create" ? "active" : ""}
+            onClick={goToCreate}
+            aria-label={t("nav.create")}
+            aria-current={screen === "create" ? "page" : undefined}
+          >
+            <IconCreate />
+            <span className="sidebar-label">{t("nav.create")}</span>
           </button>
         </SidebarRow>
         <SidebarRow tip={t("nav.studio")}>
@@ -396,16 +386,16 @@ export function Sidebar() {
             <span className="sidebar-label">{t("nav.studio")}</span>
           </button>
         </SidebarRow>
-        <SidebarRow tip={t("nav.create")}>
+        <SidebarRow tip={t("nav.library")}>
           <button
             type="button"
-            className={screen === "create" ? "active" : ""}
-            onClick={goToCreate}
-            aria-label={t("nav.create")}
-            aria-current={screen === "create" ? "page" : undefined}
+            className={screen === "library" ? "active" : ""}
+            onClick={() => setScreen("library")}
+            aria-label={t("nav.library")}
+            aria-current={screen === "library" ? "page" : undefined}
           >
-            <IconCreate />
-            <span className="sidebar-label">{t("nav.create")}</span>
+            <IconLibrary />
+            <span className="sidebar-label">{t("nav.library")}</span>
           </button>
         </SidebarRow>
         <div className="sidebar-sep" role="presentation" />
