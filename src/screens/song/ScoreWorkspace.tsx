@@ -8,7 +8,7 @@ import { api } from "../../lib/api";
 import { handleRovingTabListKeyDown } from "../../lib/rovingTabList";
 import { generationErrorMessage } from "../../lib/generationError";
 import { t } from "../../ui/i18n";
-import type { FormInput, GenerationSummary, MixDoc, ProjectDoc } from "../../lib/types";
+import type { FormInput, GenerationSummary, PlaybackSources, ProjectDoc } from "../../lib/types";
 import type { ScoreDocument } from "../../lib/score";
 import type { PlaybackView } from "../../components/AudioPlayer";
 import {
@@ -26,7 +26,7 @@ type ScoreWorkspaceProps = {
   scoreOnlyDisabledReason: string;
   form: FormInput;
   generations: GenerationSummary[];
-  mix: MixDoc | null;
+  playbackSources: PlaybackSources | null;
   onGenerateScoreOnly: () => Promise<void>;
   onRenderFromScore: (sourceGenId: string, count: number) => Promise<void>;
   onSheetsageOpenScoreDraft: (abc: string, meta: { mode: "melody" | "full" }) => Promise<void>;
@@ -54,7 +54,7 @@ export function ScoreWorkspace({
   scoreOnlyDisabledReason,
   form,
   generations,
-  mix,
+  playbackSources,
   onGenerateScoreOnly,
   onRenderFromScore,
   onSheetsageOpenScoreDraft,
@@ -189,9 +189,10 @@ export function ScoreWorkspace({
       >
         {scoreMode === "reprise" && (
           <SheetSage2Panel
+            key={project.id}
             projectId={project.id}
             form={form}
-            mix={mix}
+            playbackSources={playbackSources}
             busy={busy}
             hideTitle
             playbackSeconds={playback?.current ?? 0}

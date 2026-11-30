@@ -1254,7 +1254,7 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
                 {project.title || t("form.createTitle")}
                 <ProfileKindBadge />
               </h1>
-              {screen === "studio" && workspace === "production" && scoreDocument && (
+              {screen === "studio" && workspace === "production" && (
                 <button
                   type="button"
                   className="btn ghost song-studio-versions-trigger"
@@ -1404,7 +1404,7 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
             scoreOnlyDisabledReason={scoreOnlyDisabledReason}
             form={form}
             generations={generations}
-            mix={displayedMix}
+            playbackSources={playbackSources}
             onGenerateScoreOnly={onGenerateScoreOnly}
             onRenderFromScore={onRenderFromScore}
             onSheetsageOpenScoreDraft={onSheetsageOpenScoreDraft}

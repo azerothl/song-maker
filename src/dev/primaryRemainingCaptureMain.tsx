@@ -318,7 +318,7 @@ function RemainingCaptureApp() {
               preferFullLyrics: true,
               instrumentalMode: false,
             }}
-            mix={mix}
+            playbackSources={sources}
             busy={false}
             onConfirmGenerate={async () => {}}
           />
