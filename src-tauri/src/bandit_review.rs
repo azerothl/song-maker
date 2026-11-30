@@ -3,6 +3,8 @@ use hound::{SampleFormat, WavReader};
 use std::ops::Range;
 use std::path::Path;
 
+mod tonal;
+
 const BLOCK_MS: usize = 20;
 const BLOCK_FRAMES: usize = SAMPLE_RATE as usize * BLOCK_MS / 1000;
 const CUTOFFS: [f32; 6] = [80., 250., 700., 2000., 5500., 10_000.];
@@ -50,7 +52,7 @@ pub fn suggest(
     let alpha = CUTOFFS.map(|hz| 1. - (-std::f32::consts::TAU * hz / SAMPLE_RATE as f32).exp());
     let mut music_filter = [[0.; CUTOFFS.len()]; 2];
     let mut sfx_filter = music_filter;
-    let mut music = music.samples::<f32>();
+    let mut music_samples = music.samples::<f32>();
     let mut sfx = sfx.samples::<f32>();
     let mut blocks = Vec::with_capacity(frames.div_ceil(BLOCK_FRAMES));
     for offset in (0..frames).step_by(BLOCK_FRAMES) {
@@ -58,7 +60,7 @@ pub fn suggest(
         let mut block = [Band::default(); BANDS];
         for sample in 0..count * 2 {
             let channel = sample % 2;
-            let m = music.next().ok_or(hound::Error::IoError(
+            let m = music_samples.next().ok_or(hound::Error::IoError(
                 std::io::ErrorKind::UnexpectedEof.into(),
             ))??;
             let s = sfx.next().ok_or(hound::Error::IoError(
@@ -88,10 +90,17 @@ pub fn suggest(
             shared: band.shared / scale,
         }));
     }
-    Ok(find_passages(&blocks, duration_ms))
+    let mut tonal = tonal::TonalReview::new();
+    find_passages(&blocks, duration_ms, |peak_ms| {
+        tonal.likely_instrumental(&mut music, peak_ms)
+    })
 }
 
-fn find_passages(blocks: &[[Band; BANDS]], duration_ms: usize) -> Vec<BanditSuggestion> {
+fn find_passages(
+    blocks: &[[Band; BANDS]],
+    duration_ms: usize,
+    likely_instrumental: impl FnMut(usize) -> Result<bool, hound::Error>,
+) -> Result<Vec<BanditSuggestion>, hound::Error> {
     // Correlation over 100 ms identifies the same signal appearing in both outputs.
     // Require a local rise in at least two bands to reject steady bleed and isolated tones.
     let averaged: Vec<[Band; BANDS]> = (0..blocks.len())
@@ -121,9 +130,14 @@ fn find_passages(blocks: &[[Band; BANDS]], duration_ms: usize) -> Vec<BanditSugg
         }
     }
 
-    add_music_only_passages(&averaged, duration_ms, &mut suggestions);
+    add_music_only_passages(
+        &averaged,
+        duration_ms,
+        &mut suggestions,
+        likely_instrumental,
+    )?;
     suggestions.sort_by_key(|passage| passage.start_ms);
-    suggestions
+    Ok(suggestions)
 }
 
 fn shared_scores(averaged: &[[Band; BANDS]]) -> Vec<f32> {
@@ -220,7 +234,8 @@ fn add_music_only_passages(
     frames: &[[Band; BANDS]],
     duration_ms: usize,
     suggestions: &mut Vec<BanditSuggestion>,
-) {
+    mut likely_instrumental: impl FnMut(usize) -> Result<bool, hound::Error>,
+) -> Result<(), hound::Error> {
     let limit = suggestions.len() + MAX_MUSIC_ONLY_SUGGESTIONS;
     let impact_limit = limit - 1;
 
@@ -271,16 +286,26 @@ fn add_music_only_passages(
         .filter(|&(index, _)| !on_repeated_beat(index, &peaks, &spectra))
         .collect();
     sort_by_strength(&mut isolated);
+    let mut instrumental = Vec::new();
     for (index, score) in isolated {
         let start_ms = (index * BLOCK_MS).saturating_sub(180);
         let end_ms = passage_end(&scores, index, score, 25) * BLOCK_MS + 280;
-        add_music_candidate(
+        let Some(range) = available_music_range(
             suggestions,
             start_ms..end_ms,
             index * BLOCK_MS,
             duration_ms,
             200,
-        );
+        ) else {
+            continue;
+        };
+        if likely_instrumental(index * BLOCK_MS)? {
+            instrumental.push(range.start);
+        }
+        suggestions.push(BanditSuggestion {
+            start_ms: range.start,
+            end_ms: range.end,
+        });
         if suggestions.len() >= impact_limit {
             break;
         }
@@ -291,6 +316,10 @@ fn add_music_only_passages(
         }
         add_sustained_passage(frames, duration_ms, suggestions, texture);
     }
+    // Keep the original ranking and overlap decisions. A veto should remove
+    // a suggestion, not promote a weaker candidate or widen another range.
+    suggestions.retain(|passage| !instrumental.contains(&passage.start_ms));
+    Ok(())
 }
 
 fn on_repeated_beat(index: usize, peaks: &[(usize, f32)], spectra: &[[f32; BANDS]]) -> bool {
@@ -379,25 +408,29 @@ fn add_sustained_passage(
             start -= 1;
         }
         let end = passage_end(&scores, index, score, 8);
-        if add_music_candidate(
+        if let Some(range) = available_music_range(
             suggestions,
             start * STEP_MS..end * STEP_MS,
             index * STEP_MS,
             duration_ms,
             2 * STEP_MS,
         ) {
+            suggestions.push(BanditSuggestion {
+                start_ms: range.start,
+                end_ms: range.end,
+            });
             return;
         }
     }
 }
 
-fn add_music_candidate(
-    suggestions: &mut Vec<BanditSuggestion>,
+fn available_music_range(
+    suggestions: &[BanditSuggestion],
     range: Range<usize>,
     peak_ms: usize,
     duration_ms: usize,
     minimum_ms: usize,
-) -> bool {
+) -> Option<Range<usize>> {
     let mut start = range.start;
     let mut end = range.end.min(duration_ms);
     for other in suggestions.iter() {
@@ -406,10 +439,10 @@ fn add_music_candidate(
         } else if other.start_ms > peak_ms {
             end = end.min(other.start_ms);
         } else {
-            return false;
+            return None;
         }
     }
-    end.saturating_sub(start) >= minimum_ms && add_passage(suggestions, start, end, duration_ms)
+    (end.saturating_sub(start) >= minimum_ms).then_some(start..end)
 }
 
 fn texture_levels(frames: &[[Band; BANDS]], bands: Range<usize>) -> (f32, f32, f32) {
@@ -497,9 +530,26 @@ mod tests {
             band.music = 0.003;
         }
         let mut hints = Vec::new();
-        add_music_only_passages(&frames, 5200, &mut hints);
+        add_music_only_passages(&frames, 5200, &mut hints, |_| Ok(false)).unwrap();
         assert_eq!(hints.len(), 1, "{hints:?}");
         assert!(hints[0].start_ms <= 4100 && hints[0].end_ms >= 4100);
+    }
+
+    #[test]
+    fn rejecting_a_musical_attack_does_not_promote_a_weaker_candidate() {
+        let mut frames = vec![[Band::default(); BANDS]; 260];
+        for (index, power) in [(25, 4e-3), (75, 3e-3), (142, 2e-3), (205, 1e-3)] {
+            frames[index] = [Band {
+                music: power,
+                ..Band::default()
+            }; BANDS];
+        }
+        let mut hints = Vec::new();
+        add_music_only_passages(&frames, 5200, &mut hints, |peak| Ok(peak == 500)).unwrap();
+        assert_eq!(hints.len(), 2, "{hints:?}");
+        for (hint, time) in hints.iter().zip([1500, 2840]) {
+            assert!(hint.start_ms <= time && hint.end_ms >= time, "{hints:?}");
+        }
     }
 
     #[test]
@@ -517,7 +567,7 @@ mod tests {
             }
         }
         let mut hints = Vec::new();
-        add_music_only_passages(&frames, 16000, &mut hints);
+        add_music_only_passages(&frames, 16000, &mut hints, |_| Ok(false)).unwrap();
         assert!(
             hints
                 .iter()
@@ -535,7 +585,7 @@ mod tests {
             }
         }
         let mut suggestions = Vec::new();
-        add_music_only_passages(&frames, 10000, &mut suggestions);
+        add_music_only_passages(&frames, 10000, &mut suggestions, |_| Ok(false)).unwrap();
         assert!(
             suggestions
                 .iter()
@@ -548,7 +598,7 @@ mod tests {
             }
         }
         let mut suggestions = Vec::new();
-        add_music_only_passages(&frames, 10000, &mut suggestions);
+        add_music_only_passages(&frames, 10000, &mut suggestions, |_| Ok(false)).unwrap();
         assert!(suggestions.is_empty(), "{suggestions:?}");
     }
 }
