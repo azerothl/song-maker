@@ -12919,7 +12919,7 @@ details[open] > summary {
   }
 }
 
-/* Keep the four track-tool sections readable inside the anchored panel. */
+/* Keep the track-tool tabs readable inside the anchored panel. */
 .production-track-detail-popin {
   width: min(56rem, calc(100vw - 1rem));
   min-width: min(36rem, calc(100vw - 1rem));
@@ -12929,6 +12929,12 @@ details[open] > summary {
   display: grid !important;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   width: 100%;
+}
+
+@media (min-width: 481px) {
+  .production-track-detail-popin .production-track-tabs[data-isolation="true"] {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
 }
 
 .production-track-detail-popin .production-track-tabs .production-track-tab {

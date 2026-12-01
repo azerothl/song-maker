@@ -25,7 +25,7 @@ describe("Studio track settings and reorder", () => {
     { width: 800, height: 650 },
     { width: 390, height: 844 },
   ]) {
-    it(`keeps the four settings tabs readable at ${viewport.width}px`, async () => {
+    it(`keeps the solo preview and other track tabs readable at ${viewport.width}px`, async () => {
       const page = await browser.newPage({ viewport });
       try {
         await page.goto(BASE, { waitUntil: "networkidle" });
@@ -33,7 +33,7 @@ describe("Studio track settings and reorder", () => {
         const popin = page.locator(".production-track-detail-popin");
         await popin.waitFor();
         const tabs = popin.getByRole("tab");
-        assert.equal(await tabs.count(), 4);
+        assert.deepEqual(await tabs.allTextContents(), ["Effets", "Automation", "Routage", "Réglages", "Écoute solo"]);
         const rects = await tabs.evaluateAll((elements) => elements.map((element) => {
           const rect = element.getBoundingClientRect();
           return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height, scrollWidth: (element as HTMLElement).scrollWidth, clientWidth: (element as HTMLElement).clientWidth };
@@ -50,6 +50,11 @@ describe("Studio track settings and reorder", () => {
           }
         }
         assert.equal(await popin.getByRole("tab", { selected: true }).count(), 1);
+        const isolation = popin.getByRole("tab", { name: "Écoute solo" });
+        await isolation.press("Enter");
+        assert.equal(await isolation.getAttribute("aria-selected"), "true");
+        const slider = popin.getByRole("tabpanel", { name: "Écoute solo" }).getByRole("slider", { name: "Part du reste du mix" });
+        assert.ok(await slider.isDisabled());
         const bounds = await popin.evaluate((element) => {
           const rect = element.getBoundingClientRect();
           return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };

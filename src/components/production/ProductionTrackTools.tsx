@@ -72,7 +72,8 @@ export function ProductionTrackTools({
     { id: "settings", label: t("production.track.tab.settings") },
   ];
 
-  if (track.aiSeparated || track.id.startsWith("trk-clip-")) {
+  const hasIsolation = track.aiSeparated || track.id.startsWith("trk-clip-");
+  if (hasIsolation) {
     tabs.push({ id: "isolation", label: t("production.isolation.title") });
   }
   const clip = track.clips[0];
@@ -120,6 +121,7 @@ export function ProductionTrackTools({
 
         <div
           className="production-track-tabs"
+          data-isolation={hasIsolation || undefined}
           role="tablist"
           aria-label={t("production.track.tabs")}
           id={tablistId}
