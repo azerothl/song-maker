@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { buildMinimalMidi } from '@song-maker/score-engine';
+import { buildMinimalMidi, exportScoreDocumentToMidi, importMidiToScoreDocument } from '@song-maker/score-engine';
 import { createProject, getProject, getProjectScore, updateProject } from '../src/projects.mjs';
 import { transcribeAudioToMidi } from '../src/midi-transcription.mjs';
 
@@ -108,6 +108,16 @@ test('does not publish invalid MIDI or report a successful transcription without
 });
 
 test('can import a transcribed MIDI as the active project score using the current project revision', async () => {
+  const { document } = importMidiToScoreDocument(midi);
+  const voice = document.voices[0];
+  const controllers = [
+    { id: 'mod', tick: 0, channel: 3, kind: 'modulation', value: 127 },
+    { id: 'pedal', tick: 240, channel: 3, kind: 'sustain', value: 64 },
+    { id: 'bend', tick: 480, channel: 3, kind: 'pitchBend', value: 8192 },
+  ];
+  voice.notes[0].channel = 3;
+  voice.midiControllers = controllers;
+  const output = Buffer.from(exportScoreDocumentToMidi(document));
   const workspace = await makeWorkspace();
   const documentsRoot = path.join(workspace, 'documents');
   const profileDirectory = path.join(documentsRoot, 'profiles', 'profile-midi');
@@ -121,7 +131,7 @@ test('can import a transcribed MIDI as the active project score using the curren
     const result = await transcribeAudioToMidi({
       sourcePath: 'audio/take.wav', outputDirectory: 'exports',
       projectId: created.project.id, expectedUpdatedAt: created.project.updatedAt,
-      workspace, env, pythonResolver: async () => 'python-test', transcriber: fakeTranscriber(),
+      workspace, env, pythonResolver: async () => 'python-test', transcriber: fakeTranscriber({ output }),
     });
     assert.equal(result.projectImport.imported, true);
     const latest = await getProject({ projectId: created.project.id, env });
@@ -131,6 +141,11 @@ test('can import a transcribed MIDI as the active project score using the curren
     assert.equal(saved.scoreId, result.projectImport.scoreId);
     assert.equal(saved.score.source, 'midi');
     assert.equal(saved.score.voices.reduce((count, voice) => count + voice.notes.length, 0), 2);
+    const savedVoice = saved.score.voices.find(voice => voice.notes.length > 0);
+    assert.deepEqual(savedVoice.notes.map(note => note.channel), [3, 0]);
+    const savedControllers = savedVoice.midiControllers;
+    assert.deepEqual(savedControllers.map(({ tick, channel, kind, value }) => ({ tick, channel, kind, value })),
+      controllers.map(({ tick, channel, kind, value }) => ({ tick, channel, kind, value })));
     assert.equal(result.projectImport.projectUpdatedAt, latest.project.updatedAt);
 
     const updatedResult = await transcribeAudioToMidi({

@@ -2211,8 +2211,10 @@ export async function saveProjectScoreDocument({ projectId, expectedUpdatedAt, d
     throw new Error('Document de partition importé invalide.');
   }
   let noteCount = 0;
+  let controllerCount = 0;
   const voiceIds = new Set();
   const noteIds = new Set();
+  const controllerIds = new Set();
   for (const voice of document.voices) {
     if (!isRecord(voice) || typeof voice.id !== 'string' || !voice.id.trim() || voice.id.length > 128 ||
         voiceIds.has(voice.id) || typeof voice.name !== 'string' || !voice.name.trim() || voice.name.length > 120 ||
@@ -2227,6 +2229,19 @@ export async function saveProjectScoreDocument({ projectId, expectedUpdatedAt, d
       noteIds.add(note.id);
       noteCount += 1;
       if (noteCount > 100_000) throw new Error('La partition importée dépasse 100 000 notes.');
+    }
+    if (voice.midiControllers !== undefined) {
+      if (!Array.isArray(voice.midiControllers)) {
+        throw new Error('La partition importée contient des contrôleurs MIDI invalides.');
+      }
+      controllerCount += voice.midiControllers.length;
+      if (controllerCount > 100_000) throw new Error('La partition importée dépasse 100 000 événements de contrôle MIDI.');
+      for (const event of voice.midiControllers) {
+        if (!isValidMidiController(event) || controllerIds.has(event.id)) {
+          throw new Error('La partition importée contient un contrôleur invalide ou un identifiant MIDI en doublon.');
+        }
+        controllerIds.add(event.id);
+      }
     }
   }
   if (!Number.isSafeInteger(document.ppq) || document.ppq < 1 || document.ppq > 32_767 ||
@@ -2318,9 +2333,24 @@ function isValidMidiNote(note) {
     Number.isSafeInteger(note.durationTick) && note.durationTick >= 1 && note.durationTick <= 10_000_000 &&
     Number.isInteger(note.pitch) && note.pitch >= 0 && note.pitch <= 127 &&
     Number.isInteger(note.velocity) && note.velocity >= 1 && note.velocity <= 127 &&
+    (note.channel === undefined || isValidMidiChannel(note.channel)) &&
     (note.tieStart === undefined || typeof note.tieStart === 'boolean') &&
     (note.tieEnd === undefined || typeof note.tieEnd === 'boolean') &&
-    Object.keys(note).every(key => ['id', 'startTick', 'durationTick', 'pitch', 'velocity', 'tieStart', 'tieEnd'].includes(key));
+    Object.keys(note).every(key => ['id', 'startTick', 'durationTick', 'pitch', 'velocity', 'channel', 'tieStart', 'tieEnd'].includes(key));
+}
+
+function isValidMidiChannel(channel) {
+  return Number.isInteger(channel) && channel >= 0 && channel <= 15;
+}
+
+function isValidMidiController(event) {
+  return isRecord(event) &&
+    typeof event.id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(event.id) &&
+    Number.isSafeInteger(event.tick) && event.tick >= 0 && event.tick <= 10_000_000 &&
+    isValidMidiChannel(event.channel) &&
+    ['modulation', 'sustain', 'pitchBend'].includes(event.kind) &&
+    Number.isInteger(event.value) && event.value >= 0 && event.value <= (event.kind === 'pitchBend' ? 16_383 : 127) &&
+    Object.keys(event).every(key => ['id', 'tick', 'channel', 'kind', 'value'].includes(key));
 }
 
 async function withScoreLock(scorePath, callback) {
