@@ -23,3 +23,12 @@ La partition utilisateur est une capacité **phase 2** déjà disponible dans l�
 4. Prévisualisez l’ABC (cot ≠ off), puis lancez la génération audio.
 
 Sans partition utilisateur, la génération phase 1 (style + paroles) reste disponible. La prise ABC d’une génération (`Partition ABC (prise)`) est distincte de l’éditeur.
+
+## Éditer une piste MIDI dans Studio
+
+Les améliorations de cette section sont disponibles depuis la v0.5.0. [Nouveautés](/fr/docs/nouveautes)
+
+- Ouvrez l’éditeur MIDI depuis une piste du Studio. Redimensionnez le piano roll ou ouvrez-le en grand. Activez les notes de référence pour afficher les autres pistes MIDI alignées sur la grille.
+- Sélectionnez plusieurs notes pour les déplacer, les copier, régler leur vélocité ou appliquer une quantification. L’annulation porte sur la piste éditée.
+- Affichez les lignes de modulation (CC1), de sustain (CC64) ou de pitch bend pour ajouter, déplacer et supprimer des événements. L’import et l’export MIDI conservent leurs positions, leurs valeurs et leurs canaux.
+- Sous Windows, affectez un instrument VST3 à la piste pour préécouter ses notes et consulter les diagnostics de lecture. Les pistes WAV prises en charge partagent l’horloge du moteur natif. Le synthétiseur intégré utilise encore Web Audio et conserve sa propre horloge. [Guide MIDI et mesures VST3](https://github.com/azerothl/song-maker/blob/main/docs/midi-instrument.md)

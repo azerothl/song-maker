@@ -31,7 +31,9 @@ Les versions 0.x restent sans signature Authenticode Windows et sans notarisatio
 
 ## Ce qui est livré aujourd’hui
 
-Parcours principal : **Bibliothèque** (liste des projets) → ouvrir un morceau → onglets **Créer → Partition → Production → Versions**. Barre latérale repliable (**Ctrl+B** / ⌘+B), état mémorisé ; repli automatique sur fenêtre étroite.
+Les fonctionnalités ci-dessous suivent la branche `main`. Les installateurs publiés suivent le [journal des versions](https://github.com/azerothl/song-maker/releases).
+
+Ouvrez un projet pour créer une prise dans **Créer**, travailler ses pistes dans **Studio** ou éditer sa **Partition**. La barre latérale se replie avec **Ctrl+B** ou **⌘+B**, et se replie automatiquement dans les fenêtres étroites. **Paramètres → Apparence** propose quatre thèmes mémorisés localement, Graphite, Forêt, Cuivre et Violet.
 
 ### Créer — génération YuE2
 
@@ -46,27 +48,33 @@ Parcours principal : **Bibliothèque** (liste des projets) → ouvrir un morceau
 ### Partition / Reprise
 
 - Import MIDI, piano roll, validation et export ABC dialecte YuE2 (`@song-maker/score-engine`).
+- Depuis une piste MIDI du Studio, redimensionnez le piano roll, sélectionnez plusieurs notes, copiez-les, ajustez leur vélocité ou appliquez une quantification. Affichez les autres pistes en référence et éditez la modulation (CC1), le sustain (CC64) ou le pitch bend. L’import et l’export MIDI conservent les canaux et les événements de contrôle pris en charge.
 - Aperçu portée ABC synchronisé à la lecture ; métadonnées tempo/tonalité alignées.
 - Instrument MIDI intégré (préécoute + enregistrement Web MIDI) : softsynth Web Audio (oscillateurs), **SF2 utilisateur optionnelle** (pas de banque GM bundlée) — voir [`docs/midi-instrument.md`](docs/midi-instrument.md).
 - **SheetSage2** (opt-in, hors installeur premier build) : audio → ABC → confirmation → nouvelle génération YuE2. Poids ~2,7 Go CC BY-NC. Voir [`docs/sheetsage2-path.md`](docs/sheetsage2-path.md).
+- Dans **Reprise**, choisissez le mix ou un fichier audio disponible dans le projet. La saisie manuelle reste disponible dans un projet sans audio ou composé seulement de MIDI. Pour générer une prise depuis la partition, utilisez YuE2.
 
-### Production — stems, mix, outils
+### Studio — pistes, clips et mix
 
 - **Mix densifié** : hauteur de ligne **Auto / Compact / Confortable** ; groupes **Voix / Rythmique / Harmonie** repliables ; **M/S** par piste et par groupe ; potards gain/pan ; **couleur unique par stem** (pastille = forme d’onde).
 - **Séparation** : dialogue de recommandation selon le type de piste (voix / batterie / mix) avec mention « Recommandation non mesurée », temps (`exemple, non mesuré` puis `mesuré`, chargement inclus) et avertissement si la licence du modèle n’est pas vérifiée. Modèles : **HTDemucs** 4 stems par défaut (voix, batterie, basse, other) ; HTDemucs 6 stems ONNX (guitare/piano **expérimentaux**, fuites possibles surtout sur le piano) ; **BS-RoFormer** opt-in (voix + instrumental) ; **Mel-Band RoFormer « Kim Vocal »** opt-in (voix). Badge licence + case « J’ai lu la licence » avant tout téléchargement de modèle. Relancer une séparation conserve l’historique des versions de stems.
-- **Bandit v2 dans Studio**. Prototype facultatif pour séparer dialogues, musique et bruitages, comparer les pistes au mix original et reclasser une plage. [Installation et utilisation](docs/bandit-v2-studio.md)
+- **Séparation par clip**. Séparez un clip sélectionné ou le morceau entier. Dosez le mix original pendant l’écoute en solo pour garder le contexte.
+- **Bandit v2 dans Studio**. Prototype facultatif pour séparer dialogues, musique et bruitages, écouter les fuites suspectées dans la musique et reclasser une plage. Des percussions peuvent déclencher de fausses alertes. [Installation et utilisation](docs/bandit-v2-studio.md) · [Essais sur films et podcasts](docs/bandit-v2-rhythmic-validation.md)
 - Mix : gain, pan, mute/solo, master ; groupes / aux / sends ; presets d’intention et équilibre auto des stems.
 - **Assistant de mix** : Ollama, OpenAI-compat, sidecar **Rbitnet** (binaire + GGUF **hors installeur**, téléchargement différé), llama.cpp / serveur externe via `/v1`. Cloud expert opt-in. Foundry Local / WinML **non livrés**. Voir [`docs/design/qwen-mix-assistant/README.md`](docs/design/qwen-mix-assistant/README.md).
 - Effets DSP réels : filtre HP/LP, EQ, compresseur/gate/limiteur, delay, réverbération, sidechain, correction vocale, nettoyage spectral et effets vocaux avec consentement.
-- Hôte VST3 Windows : effets master hors ligne avec aperçu et export, éditeurs natifs et instruments MIDI. Les plugins sont installés séparément ; AU/macOS reste différé. Validation dans Song Maker suivie par #326.
+- **VST3 sous Windows**. Inserts audio et MIDI en lecture, préécoute d’instrument, éditeurs natifs et diagnostics. Les pistes WAV prises en charge partagent l’horloge du moteur natif. La compensation des inserts s’applique à la lecture et à l’export. L’insert master est rendu hors ligne. [Guide MIDI et mesures VST3](docs/midi-instrument.md)
 - Clips : trim, fondus, déplacement, découpe ; grille musicale / arrangement ; étirement tempo / transposition ; capture native avec WASAPI partagé ou exclusif sous Windows, ALSA / Core Audio ailleurs, et repli WebView — [détails](docs/capture-low-latency.md).
+- **Remplacement de passage**. L’inspecteur du clip insère un extrait d’une prise existante avec de courts fondus. Le montage est réversible. [Étude de régénération locale avec ACE-Step](docs/ace-step-repaint-validation.md)
 - **Partie instrumentale** (Production) : métadonnées projet → YuE2 ; mix/stems → sidecar **ACE-Step 1.5 Base Lego** (`scripts/ace-step-lego-sidecar.py`, `127.0.0.1:8002`, `GET /ready`, `POST /v1/lego`). Opt-in GPU (≥12 Go VRAM conseillés). Sortie souvent un **mix fusionné**, importée à `start_ms = 0` sans `follow_project_tempo`. File GPU `max_loaded_models=1` : pas YuE2 et Lego en parallèle. Notice : [`docs/model-licenses/ACE-Step-1.5-Base-Lego.md`](docs/model-licenses/ACE-Step-1.5-Base-Lego.md).
 - Copilote de production réversible (suggestions locales, pas d’analyse distante obligatoire).
 - **Export unifié** : mix WAV PCM 24 bits, FLAC 24 bits, MP3 livraison (profondeur de bits ou débit selon le format) ; export de pistes / stems sélectionnés (dossier ou zip) et paquet projet portable.
+- **Clips horodatés**. Préécoute, sélection, puis export d’un WAV par clip et de manifestes JSON et CSV avec les positions de l’arrangement.
 
 ### Versions & collaboration opt-in
 
 - Historique lisible des **prises** (noms, dates, pastilles Musique / Partition / Mix, filiation en mots) — les identifiants `gen-*` restent dans Détails. Comparateur multi-candidats, restauration réversible, événements de séparation (« Revenir à la séparation précédente »).
+- Comparez des prises sur la même plage, avec mise en boucle et rapprochement des niveaux d’écoute.
 - Invariants de partition avant régénération (`@song-maker/partition-invariants`).
 - **Worker GPU distant** : client + serveur de référence HTTP, **désactivé par défaut** (local-first, consentement + rétention). Voir [`docs/remote-worker-contract.md`](docs/remote-worker-contract.md).
 - **Akasha / DeclUI** : hôte **embarqué** opt-in (`127.0.0.1`, `GET /v1/host/discover`) ; découverte HTTP externe inchangée. Song Maker choisit un port libre au démarrage et renvoie l’adresse exacte aux clients ; il peut donc coexister avec un autre service local. Les appels navigateur sont limités aux origines locales/Tauri ; les clients natifs peuvent appeler le loopback. Le serveur embarqué expose seulement `list_projects` ; il ne constitue pas un hôte musique complet. Un hôte sans les capacités musique requises reste `unavailable`, sans badge connecté. Génération, séparation et export restent desktop.
@@ -82,7 +90,7 @@ Package Next.js bilingue **FR / EN** (`website/`) : landing, docs MDX, exemples.
 | Sujet | État |
 |---|---|
 | Génération avec audio en entrée (`audio_input`) | **Refusé** sur YuE2 / ACE-Step Turbo. Mix/stems → Lego Base Python (opt-in), pas un champ YuE2. Sortie Lego : mix fusionné possible, pas un stem dry. |
-| Plugins **VST3** / AU | Hôte VST3 Windows intégré pour effets master hors ligne et instruments MIDI ; certains parcours restent à valider dans Song Maker. AU/macOS est différé — #326 et docs/vst3-host-feasibility.md |
+| Plugins **VST3** / AU | Les plugins VST3 sont installés séparément et hébergés sous Windows. Le synthétiseur intégré conserve son horloge Web Audio. AU/macOS reste différé. [Mesures et limites](docs/midi-instrument.md) |
 | **UniverSR** / upscaling audio | Hors périmètre |
 | Runtime Python YuE2 officiel | **Volontairement absent** : non installé, **pas un repli**. Le desktop ne bascule jamais vers Python si audio.cpp échoue. |
 | Modèle maison (texte/audio → audio + partition) | **Indisponible** : `houseModelRuntime: unavailable`, radio désactivée. Recette hors app : [`scripts/model-training/`](scripts/model-training/README.md). Ce n’est **pas** une génération dans l’app. |

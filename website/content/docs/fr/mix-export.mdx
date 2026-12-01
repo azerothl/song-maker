@@ -23,6 +23,26 @@ Le modèle **HTDemucs** standard sépare la voix, la batterie, la basse et les a
 
 Vous pouvez exporter le mix en **WAV**, **FLAC** ou **MP3**. Si Song Maker ne trouve pas ffmpeg, indiquez son chemin avec `SONG_MAKER_FFMPEG`.
 
+## Montage et séparation par clip
+
+Ces parcours sont disponibles depuis la v0.5.0. [Nouveautés](/fr/docs/nouveautes)
+
+### Comparer des prises et monter un clip
+
+Dans le comparateur, choisissez deux prises et une plage commune. Activez la boucle ou rapprochez les niveaux d’écoute pour comparer le même passage. Les fichiers sources restent intacts.
+
+Dans Studio, sélectionnez un clip pour ouvrir son inspecteur. **Remplacer un passage** permet d’insérer un extrait d’une prise existante avec de courts fondus. Indiquez le départ dans le clip, le départ dans la prise et la durée. Le montage concerne une piste audio déverrouillée avec un seul clip, sans étirement ni transposition. `Ctrl+Z` annule le remplacement.
+
+### Séparer un clip et corriger le résultat
+
+Sélectionnez un clip audio pris en charge, choisissez un modèle et lancez **Séparer ce clip**. Pendant une écoute en solo, dosez le mix original pour entendre la piste dans son contexte.
+
+Le prototype facultatif **Bandit v2** sépare dialogues, musique et bruitages. Dans **Écouter et reclasser le passage**, comparez la plage suggérée dans **Musique**, **Bruitages** et **Mix original**. Écoutez la plage dans **Musique** avant de la déplacer vers **Bruitages**. Certaines percussions entraînent encore des fausses alertes et certains effets passent inaperçus. [Installation, licences et limites](https://github.com/azerothl/song-maker/blob/main/docs/bandit-v2-studio.md)
+
+### Exporter des clips horodatés
+
+Dans **Exporter**, choisissez **Clips horodatés**. Préécoutez jusqu’aux dix premières secondes de chaque clip, puis sélectionnez les fichiers à exporter. Song Maker fournit un WAV par clip et deux manifestes, JSON et CSV, pour retrouver leurs positions dans l’arrangement. Le rendu reprend le gain, les fondus et les réglages de tempo et de hauteur du clip.
+
 ## LoRA
 
 Les poids YuE2/GGUF mentionnés par le projet sont sous licence **CC BY-NC 4.0**. Cette licence comporte une restriction d’usage commercial ; vérifiez les conditions avant tout usage commercial.

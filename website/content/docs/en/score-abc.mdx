@@ -23,3 +23,12 @@ User scores are a **phase 2** capability already available in the app. Find them
 4. Preview ABC (cot ≠ off), then start audio generation.
 
 Without a user score, phase 1 generation (style + lyrics) remains available. A generation’s captured ABC (`Partition ABC (prise)`) is separate from the editor.
+
+## Edit a MIDI track in Studio
+
+The improvements below are available from v0.5.0. [What’s new](/en/docs/whats-new)
+
+- Open the MIDI editor from a Studio track. Resize or expand the piano roll. Show reference notes to see other MIDI tracks aligned to the grid.
+- Select multiple notes to move or copy them, adjust velocity or apply quantization. Undo applies to the track you are editing.
+- Show the modulation (CC1), sustain (CC64) or pitch bend lanes to add, move or remove events. MIDI import and export preserve their positions, values and channels.
+- On Windows, assign a VST3 instrument for note audition and playback diagnostics. Supported WAV tracks share the native engine’s clock. The built-in synth still uses Web Audio and its own clock. [MIDI guide and VST3 measurements](https://github.com/azerothl/song-maker/blob/main/docs/midi-instrument.md)

@@ -43,9 +43,9 @@
       "privacy": "Your projects and exports stay on your computer"
     },
     "news": {
-      "eyebrow": "Version {version}",
-      "title": "Windows and YuE2 fixes",
-      "body": "v{version}: honors the selected YuE2 Q4/Q8 model and starts the Windows audio engine without opening a terminal.",
+      "eyebrow": "Published installer · v{version}",
+      "title": "What’s new in Studio",
+      "body": "Version {version} adds a more capable piano roll, clip separation with Bandit v2 and timestamped clip exports.",
       "whatsNew": "What’s new",
       "setup": "Setup guide",
       "batch": "Batch file structure"
@@ -299,8 +299,8 @@
     "eyebrow": "Song Maker v{version}",
     "title": "Download Song Maker",
     "intro": "Choose the version for your system. The audio engine and models download separately during setup.",
-    "whatsNew": "New in v{version}: fixes for the selected YuE2 Q4/Q8 model and the terminal opening during Windows generation.",
-    "whatsNewCta": "Read the details",
+    "whatsNew": "Version {version} improves clip editing, MIDI editing and VST3 inserts on Windows. It also adds optional Bandit v2 separation for dialogue, music and sound effects.",
+    "whatsNewCta": "See what’s new in this version",
     "setupCta": "Setup",
     "batchCta": "Batch JSON file",
     "windows": {

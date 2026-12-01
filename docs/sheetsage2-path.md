@@ -6,6 +6,8 @@ La reprise d’un enregistrement ou d’un mixdown passe par une **partition sym
 
 Licence des poids SheetSage2 : **CC BY-NC 4.0** (`audio-cpp/SheetSage2-GGUF`, fichier `sheetsage2-orig.gguf`). **Hors installeur premier build** — téléchargement opt-in depuis Partition → Reprise.
 
+Depuis Studio, ouvrez **Partition → Reprise** et sélectionnez le mix ou un fichier audio disponible dans le projet. Les pistes MIDI et les pistes vides sont écartées des choix audio. Si aucune source audio n’est disponible, ajoutez-en une ou entrez la partition manuellement. Choisissez YuE2 pour créer une prise à partir de la partition confirmée.
+
 ## Ce qui est câblé (produit)
 
 | Étape | État |
@@ -31,7 +33,7 @@ Licence des poids SheetSage2 : **CC BY-NC 4.0** (`audio-cpp/SheetSage2-GGUF`, fi
    - Taille : 2 708 224 512 octets
    - URL : `https://huggingface.co/audio-cpp/SheetSage2-GGUF/resolve/main/sheetsage2-orig.gguf`
 3. Licence CC BY-NC acceptée dans le panneau.
-4. Source audio : piste avec `sourcePath`, ou mixdown (export WAV auto).
+4. Source audio : fichier de piste accessible ou mix exporté automatiquement en WAV.
 
 ## Règles d’honnêteté
 

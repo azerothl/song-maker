@@ -1,22 +1,37 @@
 ---
-title: What’s new in v0.4.3
-description: Clearer note extraction and direct audio/MIDI conversion in the Studio arrangement.
+title: What’s new in Song Maker
+description: Studio improvements on the main branch and changes in the latest published release.
 order: 2
 ---
 
-# What’s new — v0.4.3
+# What’s new in Song Maker
+
+## Version v0.5.0
+
+[Download Song Maker v0.5.0](/en/downloads)
+
+- **Interface.** A more compact layout, grouped controls and four themes. [Setup](/en/docs/setup)
+- **Takes and clips.** Compare takes over the same range, loop the passage and match playback levels. Inspect a clip in Studio and replace a passage with an excerpt from an existing take. [Mix and export](/en/docs/mix-export)
+- **Separation.** Separate a single clip, blend the original mix into solo playback and try Bandit v2 to isolate dialogue, music and sound effects. Listen to passages where Studio suspects effects have leaked into music and reclassify them if needed. [Mix and export](/en/docs/mix-export)
+- **Clip exports.** Preview selected clips and export each as a WAV with its timeline position listed in JSON and CSV manifests. [Mix and export](/en/docs/mix-export)
+- **MIDI and VST3.** Resize the piano roll, select multiple notes, copy and paste, adjust quantization, show reference notes and edit MIDI controllers. Windows improvements include VST3 audition, playback diagnostics and insert delay compensation. [Score and piano roll](/en/docs/score-abc)
+- **Cover.** Choose the mix or an available project audio file. You can still enter a score manually in a MIDI-only project. ACE-Step messages explain how to proceed when a feature is unavailable. [First song](/en/docs/first-song)
+
+Local region regeneration with ACE-Step Base is still being evaluated. The prototype preserved duration, but the raw render changed audio outside the selected range. [Prototype validation](https://github.com/azerothl/song-maker/blob/main/docs/ace-step-repaint-validation.md)
+
+## Previous release — v0.4.3
 
 This patch improves note extraction and moves audio/MIDI conversion into the arrangement.
 
-## Note extraction
+### Note extraction
 
 - Basic Pitch setup and extraction diagnostics are easier to understand.
 - The generated score has a clearer issue summary and a more usable note editor, including an obvious control to play the notes.
 
-## Audio and MIDI in the arrangement
+### Audio and MIDI in the arrangement
 
 - Convert an audio track to an editable MIDI track directly from the arrangement. The new MIDI lane appears below its source audio track.
 - Render a MIDI track to audio using its selected instrument and track effects. The rendered audio lane appears below its MIDI source.
 - Source tracks remain in the project, and the conversions can be undone through project history.
 
-[Download version 0.4.3](/en/downloads) · [Installation guide](/en/docs/install)
+[Version 0.4.3 release notes](https://github.com/azerothl/song-maker/releases/tag/v0.4.3) · [Installation guide](/en/docs/install)

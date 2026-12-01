@@ -1,22 +1,37 @@
 ---
-title: Nouveautés v0.4.3
-description: Extraction de notes plus claire et conversion audio/MIDI depuis l’arrangement du Studio.
+title: Nouveautés de Song Maker
+description: Les nouveautés du Studio sur la branche principale et les changements de la dernière version publiée.
 order: 2
 ---
 
-# Nouveautés — v0.4.3
+# Nouveautés de Song Maker
+
+## Version v0.5.0
+
+[Télécharger Song Maker v0.5.0](/fr/downloads)
+
+- **Interface.** Disposition plus compacte, actions regroupées et quatre thèmes au choix. [Configuration](/fr/docs/configuration)
+- **Prises et clips.** Comparez les prises sur une même plage, bouclez-la et rapprochez les niveaux à l’écoute. Dans Studio, inspectez un clip et remplacez un passage par un extrait d’une prise existante. [Mix et export](/fr/docs/mix-export)
+- **Séparation.** Séparez un clip seul, dosez le mix original pendant l’écoute en solo et essayez Bandit v2 pour isoler dialogues, musique et bruitages. Studio suggère les passages où des bruitages pourraient se trouver dans la musique, puis vous laisse les écouter et les reclasser. [Mix et export](/fr/docs/mix-export)
+- **Export par clip.** Préécoutez et exportez les clips sélectionnés en WAV avec leurs positions, consignées dans des manifestes JSON et CSV. [Mix et export](/fr/docs/mix-export)
+- **MIDI et VST3.** Piano roll redimensionnable, sélection multiple, copier-coller, quantification réglable, notes de référence et édition des contrôleurs MIDI. Sous Windows, la préécoute VST3, les mesures du moteur et la compensation des inserts ont progressé. [Partition et piano roll](/fr/docs/partition-abc)
+- **Reprise.** Choisissez le mix ou un fichier audio accessible dans le projet. Si le projet contient seulement du MIDI, vous pouvez encore saisir la partition manuellement. Les blocages propres à ACE-Step expliquent comment poursuivre. [Premier morceau](/fr/docs/premier-morceau)
+
+La régénération locale d’une région par ACE-Step Base reste à l’étude. Le prototype a conservé la durée, mais le rendu brut a modifié le son hors de la plage choisie. [Validation du prototype](https://github.com/azerothl/song-maker/blob/main/docs/ace-step-repaint-validation.md)
+
+## Version précédente — v0.4.3
 
 Cette version améliore l’extraction de notes et permet de convertir les pistes audio et MIDI directement dans l’arrangement.
 
-## Extraction de notes
+### Extraction de notes
 
 - La préparation de Basic Pitch et les diagnostics d’extraction sont plus compréhensibles.
 - Le récapitulatif des problèmes de partition est plus clair et l’éditeur des notes générées est plus pratique, avec une commande de lecture bien visible.
 
-## Audio et MIDI dans l’arrangement
+### Audio et MIDI dans l’arrangement
 
 - Convertissez une piste audio en piste MIDI éditable depuis l’arrangement. La nouvelle piste MIDI apparaît sous sa piste audio source.
 - Rendez une piste MIDI en audio avec l’instrument choisi et les effets de la piste. Le rendu apparaît sous la piste MIDI source.
 - Les pistes sources restent dans le projet et les conversions peuvent être annulées avec l’historique du projet.
 
-[Télécharger la version 0.4.3](/fr/downloads) · [Guide d’installation](/fr/docs/install)
+[Notes de la version 0.4.3](https://github.com/azerothl/song-maker/releases/tag/v0.4.3) · [Guide d’installation](/fr/docs/install)
