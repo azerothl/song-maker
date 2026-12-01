@@ -9,19 +9,19 @@ export function TimedClipPreview({ projectId, mix, clip }: { projectId: string; 
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
     let url: string | undefined;
     setAudioUrl(null);
     setFailed(false);
-    void previewTimestampedClip(projectId, mix, clip).then((wav) => {
-      if (!active) return;
+    void previewTimestampedClip(projectId, mix, clip, controller.signal).then((wav) => {
+      if (controller.signal.aborted) return;
       url = URL.createObjectURL(wav);
       setAudioUrl(url);
     }, () => {
-      if (active) setFailed(true);
+      if (!controller.signal.aborted) setFailed(true);
     });
     return () => {
-      active = false;
+      controller.abort();
       if (url) URL.revokeObjectURL(url);
     };
   }, [projectId, mix, clip]);

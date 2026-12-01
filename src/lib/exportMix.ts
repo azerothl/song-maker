@@ -5,6 +5,7 @@ import {
 } from "@song-maker/mix-production";
 import { api } from "./api";
 import { fetchDecode } from "./playback";
+import type { TimedClipPcmRequest, TimedClipPcmResponse } from "./timedClipPcm.worker";
 import { t } from "../ui/i18n";
 import {
   bakeMixPcm,
@@ -307,26 +308,46 @@ const TIMED_CLIP_SAMPLE_RATE = 48_000;
 
 /** Keep the same clip tempo and pitch processing used by Studio playback. */
 async function renderTimedClipPcm(
-  context: BaseAudioContext, entry: TimedClip, projectTempoBpm: number | undefined, limitMs: number,
+  context: BaseAudioContext, entry: TimedClip, projectTempoBpm: number | undefined, limitMs: number, signal?: AbortSignal,
 ): Promise<string> {
   const { path, clip } = entry.processing!;
   if (!path) throw new Error(t("export.clips.sourceMissing", { name: entry.filename }));
+  signal?.throwIfAborted();
   const source = await fetchDecode(context, path);
-  const left = source.getChannelData(0);
-  const right = source.numberOfChannels > 1 ? source.getChannelData(1) : left;
-  const placed = placeClipsOnTimeline(left, right, [{ ...clip, startMs: 0 }], context.sampleRate, { projectTempoBpm });
-  const frames = Math.min(placed.frameCount, Math.round(limitMs * context.sampleRate / 1000));
-  const interleaved = new Float32Array(2 * frames);
-  for (let frame = 0; frame < frames; frame++) {
-    interleaved[2 * frame] = placed.left[frame]!;
-    interleaved[2 * frame + 1] = placed.right[frame]!;
+  signal?.throwIfAborted();
+
+  // Rendering the original clip before taking its prefix preserves the export's
+  // stretch context and fade timing. Run that work off the UI thread.
+  const worker = new Worker(new URL("./timedClipPcm.worker.ts", import.meta.url), { type: "module" });
+  let cancel: (() => void) | undefined;
+  try {
+    const pcm = await new Promise<ArrayBuffer>((resolve, reject) => {
+      cancel = () => reject(signal?.reason);
+      signal?.addEventListener("abort", cancel, { once: true });
+      worker.onmessage = ({ data }: MessageEvent<TimedClipPcmResponse>) => {
+        if ("error" in data) reject(new Error(data.error));
+        else resolve(data.pcm);
+      };
+      worker.onerror = (error) => reject(new Error(error.message));
+      worker.onmessageerror = () => reject(new Error(t("export.clips.previewFailed")));
+      const left = source.getChannelData(0).slice();
+      const right = source.numberOfChannels > 1 ? source.getChannelData(1).slice() : null;
+      const request: TimedClipPcmRequest = {
+        left, right, clip: { ...clip, startMs: 0 }, sampleRate: context.sampleRate, projectTempoBpm, limitMs,
+      };
+      worker.postMessage(request, right ? [left.buffer, right.buffer] : [left.buffer]);
+    });
+    signal?.throwIfAborted();
+    return new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(reader.error);
+      reader.onload = () => resolve(String(reader.result).split(",", 2)[1]!);
+      reader.readAsDataURL(new Blob([pcm]));
+    });
+  } finally {
+    if (cancel) signal?.removeEventListener("abort", cancel);
+    worker.terminate();
   }
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(reader.error);
-    reader.onload = () => resolve(String(reader.result).split(",", 2)[1]!);
-    reader.readAsDataURL(new Blob([interleaved.buffer]));
-  });
 }
 
 export async function exportTimestampedClips(projectId: string, mix: MixDoc, clips: TimedClip[]): Promise<string> {
@@ -342,11 +363,12 @@ export async function exportTimestampedClips(projectId: string, mix: MixDoc, cli
   return api.exportTimedClips(projectId, mix.id, clips, processed);
 }
 
-export async function previewTimestampedClip(projectId: string, mix: MixDoc, clip: TimedClip): Promise<Blob> {
+export async function previewTimestampedClip(projectId: string, mix: MixDoc, clip: TimedClip, signal?: AbortSignal): Promise<Blob> {
   const projectTempoBpm = getProductionTempoBpm() ?? mix.tempoMap?.[0]?.quarterBpm;
   const processed = clip.processing
-    ? await renderTimedClipPcm(new OfflineAudioContext(2, 1, TIMED_CLIP_SAMPLE_RATE), clip, projectTempoBpm, TIMED_CLIP_PREVIEW_MS)
+    ? await renderTimedClipPcm(new OfflineAudioContext(2, 1, TIMED_CLIP_SAMPLE_RATE), clip, projectTempoBpm, TIMED_CLIP_PREVIEW_MS, signal)
     : null;
+  signal?.throwIfAborted();
   const wav = await api.previewTimedClip(projectId, mix.id, clip, processed);
   return new Blob([wav], { type: "audio/wav" });
 }
