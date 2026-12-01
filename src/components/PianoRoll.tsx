@@ -1255,6 +1255,12 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
                 onPointerDown={(e) =>
                   onNotePointerDown(e, n)
                 }
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" && event.key !== " ") return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  if (!event.repeat) selectNote(n, event.shiftKey || event.ctrlKey || event.metaKey);
+                }}
                 onClick={(e) => {
                   e.stopPropagation();
                   if (e.detail === 0 || e.shiftKey || e.ctrlKey || e.metaKey) selectNote(n, e.shiftKey || e.ctrlKey || e.metaKey);

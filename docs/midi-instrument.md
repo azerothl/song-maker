@@ -70,13 +70,21 @@ Les WAV de 12 secondes contiennent 576 000 trames stéréo à 48 kHz en PCM 24 b
 
 Un export mixte avec une piste audio, Odin2, un insert de piste et un insert master produit un WAV valide de même durée et format. Un second essai avec un instrument manquant a conservé le fichier du premier export à l’identique.
 
+Le rendu PCM d’Odin2 a également été comparé avant et après sur les 12 secondes, queues comprises, avec les paramètres par défaut, un réglage de volume, un état sauvegardé et cet état suivi d’un remplacement du réglage de volume. Les trois réglages modifient le signal par rapport au défaut. Pour chacun des quatre cas, le rendu reste identique échantillon par échantillon entre les deux versions.
+
 Sur trois impulsions à 48 kHz, le décalage résiduel à l’export est de zéro échantillon avec Linear Phase EQ v6, deux instances de cet effet en série et Classic Multi Band Limiter v6. Avant compensation, les décalages respectifs étaient de 19, 38 et 65 échantillons.
 
-Sur la sortie Windows à 96 kHz, les essais de lecture avec 1, 4 et 8 Odin2 ont relevé des pics de charge par bloc de 7,4 %, 21,4 % et 45,9 %, sans dépassement de budget ni erreur signalée pendant ces fenêtres. Le rappel observé du pilote comptait 960 trames (10 ms). La préécoute à l’arrêt et pendant la lecture, le repositionnement et la remise à zéro des compteurs ont été exercés. Un graphe mixte a également joué deux inserts en série et repris après repositionnement et bypass. Le test automatisé de surcharge impose un traitement de 14 ms pour un budget de 10 ms. La mesure séparée du coût des compteurs, le bouclage physique de la sortie et un clavier MIDI matériel restent à vérifier.
+Sur la sortie Windows à 96 kHz, les essais de lecture avec 1, 4 et 8 Odin2 ont relevé des pics de charge par bloc de 7,4 %, 21,4 % et 45,9 %, sans dépassement de budget ni erreur signalée pendant ces fenêtres. Le rappel observé du pilote comptait 960 trames (10 ms). La préécoute à l’arrêt et pendant la lecture, le repositionnement et la remise à zéro des compteurs ont été exercés. Un graphe mixte a également joué deux inserts en série et repris après repositionnement et bypass. Le test automatisé de surcharge impose un traitement de 14 ms pour un budget de 10 ms.
+
+Sur Windows, le surcoût des compteurs dans la boucle CPU est de 0,117, 0,290 et 0,533 µs par bloc pour 1, 4 et 8 pistes. À huit pistes, cela représente 0,010 % du budget d’un bloc de 512 trames à 96 kHz. La médiane est issue de sept comparaisons avec et sans compteurs, sur 400 000 blocs par essai et avec les optimisations Rust activées. La mesure isole le chronométrage et les compteurs du moteur. Le bouclage physique de la sortie et un clavier MIDI matériel restent à vérifier.
 
 À 1024 × 700 et 1440 × 900, une session de 3 000 notes par piste a permis de vérifier l’ouverture, les pistes de référence, la sélection multiple et l’annulation dans les deux modes d’affichage de l’éditeur. Inspecteur replié, la grille passe de 649 à 963 px à 1024 px et de 906 à 1 223 px à 1440 px. Un second essai a vérifié la vélocité et la quantification sur deux notes, l’édition du pitch bend, l’enregistrement de messages MIDI simulés et la relecture du projet sauvegardé. Le rendu PCM d’Odin2 a confirmé la variation de hauteur et le sustain.
 
 Sur un projet Odin2 de 12 secondes, le redimensionnement, le solo, la lecture et le retour de boucle ont été déclenchés dans Studio. Le curseur MIDI a suivi le transport après le repositionnement et le retour au début de la boucle. Le repère du piano roll était visible pendant la lecture.
+
+À 1024 × 700, un projet de trois pistes a confirmé les positions de deux références décalées, le zoom et la position horizontale lors du changement de piste. Le copier-coller a conservé les positions relatives, les hauteurs et les vélocités de deux notes. L’annulation et le rétablissement ont été exercés dans le panneau inférieur et en mode agrandi. La réouverture a conservé le passage collé et les autres voix.
+
+Dans l’application Windows, un fichier MIDI à deux tempos a été importé, exporté et réimporté. Le canal, les positions et les valeurs des trois types de contrôleurs ont été conservés. Une lecture native avec Odin2 a avancé sans erreur avec les événements issus de ce fichier.
 
 ## Hors périmètre
 
