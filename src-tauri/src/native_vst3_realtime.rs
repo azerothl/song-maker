@@ -593,7 +593,7 @@ mod windows_engine {
 
     pub(super) struct Transport {
         pub(super) position_frames: AtomicU64,
-        pub(super) seek_generation: AtomicU64,
+        pending_seek: AtomicU64,
         pub(super) playing: AtomicBool,
         pub(super) sample_rate: u32,
         pub(super) duration_frames: u64,
@@ -661,11 +661,47 @@ mod windows_engine {
 
     impl Transport {
         pub(super) fn seek(&self, seconds: f64) {
-            let frame = (seconds.max(0.0) * f64::from(self.sample_rate)) as u64;
-            self.position_frames
+            let frame = (seconds.max(0.0) * f64::from(self.sample_rate)).round() as u64;
+            self.pending_seek
                 .store(frame.min(self.duration_frames), Ordering::Release);
-            self.seek_generation.fetch_add(1, Ordering::AcqRel);
         }
+
+        fn take_seek(&self) -> Option<u64> {
+            let frame = self.pending_seek.swap(u64::MAX, Ordering::AcqRel);
+            (frame != u64::MAX).then_some(frame)
+        }
+
+        fn current_frame(&self) -> u64 {
+            let frame = self.pending_seek.load(Ordering::Acquire);
+            if frame == u64::MAX {
+                self.position_frames.load(Ordering::Acquire)
+            } else {
+                frame
+            }
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn pending_seek_survives_an_in_flight_render_block() {
+        let transport = Transport {
+            position_frames: AtomicU64::new(1_024),
+            pending_seek: AtomicU64::new(u64::MAX),
+            playing: AtomicBool::new(true),
+            sample_rate: 96_000,
+            duration_frames: 96_000,
+            render_error: AtomicBool::new(false),
+            metrics: Metrics::default(),
+        };
+        transport.seek(0.0);
+        transport.position_frames.store(1_536, Ordering::Release);
+        assert_eq!(transport.current_frame(), 0);
+        assert_eq!(transport.take_seek(), Some(0));
+        assert_eq!(transport.take_seek(), None);
+
+        transport.seek(0.25);
+        transport.seek(43_201.0 / 96_000.0);
+        assert_eq!(transport.take_seek(), Some(43_201));
     }
 
     #[derive(Clone)]
@@ -1026,6 +1062,9 @@ mod windows_engine {
         last_seek_generation: u64,
         latency_frames: u64,
         aligned_generation: u64,
+        aligned_input: u64,
+        aligned_read: usize,
+        aligned_block: [[f32; 2]; REALTIME_BLOCK_SIZE],
         peak_micros: std::sync::Arc<AtomicU64>,
         preview: std::sync::Arc<AtomicU64>,
     }
@@ -1105,7 +1144,6 @@ mod windows_engine {
             frames: usize,
             sample_rate: u32,
             seek_generation: u64,
-            any_solo: bool,
             out: &mut [[f32; 2]],
         ) -> bool {
             let latency_frames = self
@@ -1116,37 +1154,48 @@ mod windows_engine {
             if latency_frames > u64::from(sample_rate) * 2 {
                 return false;
             }
+            let mut preroll = 0;
             if self.aligned_generation != seek_generation || self.latency_frames != latency_frames {
                 if self.latency_frames != latency_frames {
                     self.latency_frames = latency_frames;
                     self.last_seek_generation = u64::MAX;
                 }
-                let mut dropped = 0;
-                while dropped < self.latency_frames {
-                    let count =
-                        (self.latency_frames - dropped).min(REALTIME_BLOCK_SIZE as u64) as usize;
+                self.aligned_generation = seek_generation;
+                self.aligned_input = start;
+                self.aligned_read = REALTIME_BLOCK_SIZE;
+                preroll = latency_frames;
+            }
+            if latency_frames == 0 {
+                return self.render(start, frames, sample_rate, seek_generation, out);
+            }
+            let mut written = 0;
+            while written < frames {
+                if self.aligned_read == REALTIME_BLOCK_SIZE {
+                    // Keep the insert's usual block size even when its delay is only a few frames.
+                    let mut block = [[0.0; 2]; REALTIME_BLOCK_SIZE];
                     if !self.render(
-                        start + dropped,
-                        count,
+                        self.aligned_input,
+                        REALTIME_BLOCK_SIZE,
                         sample_rate,
                         seek_generation,
-                        any_solo,
-                        out,
+                        &mut block,
                     ) {
+                        self.aligned_generation = u64::MAX;
                         return false;
                     }
-                    dropped += count as u64;
+                    self.aligned_block = block;
+                    self.aligned_input += REALTIME_BLOCK_SIZE as u64;
+                    self.aligned_read = preroll.min(REALTIME_BLOCK_SIZE as u64) as usize;
+                    preroll -= self.aligned_read as u64;
                 }
-                self.aligned_generation = seek_generation;
+                let count = (frames - written).min(REALTIME_BLOCK_SIZE - self.aligned_read);
+                out[written..written + count].copy_from_slice(
+                    &self.aligned_block[self.aligned_read..self.aligned_read + count],
+                );
+                self.aligned_read += count;
+                written += count;
             }
-            self.render(
-                start + self.latency_frames,
-                frames,
-                sample_rate,
-                seek_generation,
-                any_solo,
-                out,
-            )
+            true
         }
 
         fn render(
@@ -1155,12 +1204,9 @@ mod windows_engine {
             frames: usize,
             sample_rate: u32,
             seek_generation: u64,
-            any_solo: bool,
             out: &mut [[f32; 2]],
         ) -> bool {
             out[..frames].fill([0.0, 0.0]);
-            let solo_gate = self.controls.solo.load(Ordering::Acquire);
-            let muted = self.controls.mute.load(Ordering::Acquire) || (any_solo && !solo_gate);
             if self.is_midi {
                 if self.last_seek_generation != seek_generation && !self.release_midi() {
                     return false;
@@ -1294,6 +1340,12 @@ mod windows_engine {
                     return false;
                 }
             }
+            true
+        }
+
+        fn mix_gains(&self, any_solo: bool) -> (f32, f32) {
+            let solo_gate = self.controls.solo.load(Ordering::Acquire);
+            let muted = self.controls.mute.load(Ordering::Acquire) || (any_solo && !solo_gate);
             let gain = if muted {
                 0.0
             } else {
@@ -1301,11 +1353,7 @@ mod windows_engine {
             };
             let pan = f32::from_bits(self.controls.pan_bits.load(Ordering::Acquire));
             let (pan_l, pan_r) = equal_power_pan(pan);
-            for frame in &mut out[..frames] {
-                frame[0] *= gain * pan_l;
-                frame[1] *= gain * pan_r;
-            }
-            true
+            (gain * pan_l, gain * pan_r)
         }
 
         fn render_basic_midi(
@@ -1390,6 +1438,7 @@ mod windows_engine {
         scratch: [[f32; 2]; REALTIME_BLOCK_SIZE],
         track_scratch: [[f32; 2]; REALTIME_BLOCK_SIZE],
         was_playing: bool,
+        seek_generation: u64,
     }
 
     impl AudioGraph {
@@ -1457,6 +1506,12 @@ mod windows_engine {
             let mut processed = 0usize;
             while processed < frames {
                 let count = (frames - processed).min(REALTIME_BLOCK_SIZE);
+                if let Some(frame) = self.transport.take_seek() {
+                    self.transport
+                        .position_frames
+                        .store(frame, Ordering::Release);
+                    self.seek_generation = self.seek_generation.wrapping_add(1);
+                }
                 let start = self.transport.position_frames.load(Ordering::Acquire);
                 if start >= self.transport.duration_frames {
                     self.transport.playing.store(false, Ordering::Release);
@@ -1468,7 +1523,6 @@ mod windows_engine {
                     break;
                 }
                 self.scratch[..count].fill([0.0, 0.0]);
-                let seek_generation = self.transport.seek_generation.load(Ordering::Acquire);
                 let mut any_failed = false;
                 let block_start = measured.then(std::time::Instant::now);
                 for track in &mut self.tracks {
@@ -1477,8 +1531,7 @@ mod windows_engine {
                         start,
                         count,
                         self.transport.sample_rate,
-                        seek_generation,
-                        self.controls.any_solo.load(Ordering::Acquire),
+                        self.seek_generation,
                         &mut self.track_scratch,
                     );
                     if let Some(track_start) = track_start {
@@ -1490,9 +1543,11 @@ mod windows_engine {
                         any_failed = true;
                         continue;
                     }
+                    let (left, right) =
+                        track.mix_gains(self.controls.any_solo.load(Ordering::Acquire));
                     for frame in 0..count {
-                        self.scratch[frame][0] += self.track_scratch[frame][0];
-                        self.scratch[frame][1] += self.track_scratch[frame][1];
+                        self.scratch[frame][0] += self.track_scratch[frame][0] * left;
+                        self.scratch[frame][1] += self.track_scratch[frame][1] * right;
                     }
                 }
                 if any_failed {
@@ -2101,8 +2156,8 @@ mod windows_engine {
         pub(super) fn snapshot(&self) -> RealtimePlaybackStatus {
             let mut status = self.status.clone();
             status.render_error = self.transport.render_error.load(Ordering::Acquire);
-            status.current_seconds = self.transport.position_frames.load(Ordering::Acquire) as f64
-                / f64::from(self.transport.sample_rate);
+            status.current_seconds =
+                self.transport.current_frame() as f64 / f64::from(self.transport.sample_rate);
             status.playing = self.transport.playing.load(Ordering::Acquire);
             let metrics = &self.transport.metrics;
             status.diagnostics = metrics.enabled.load(Ordering::Relaxed).then(|| {
@@ -2143,15 +2198,9 @@ mod windows_engine {
                 ));
             }
             let stream_config: StreamConfig = supported.clone().into();
-            let eligible: Vec<_> = config
-                .tracks
-                .iter()
-                .filter(|track| {
-                    track.effects.iter().any(|effect| effect.enabled) || track.instrument.is_some()
-                })
-                .cloned()
-                .collect();
-            if eligible.is_empty() {
+            if !config.tracks.iter().any(|track| {
+                track.effects.iter().any(|effect| effect.enabled) || track.instrument.is_some()
+            }) {
                 return Err("Aucune piste MIDI ou audio ne possède d’insert VST3 actif.".into());
             }
             let any_solo = config.any_solo;
@@ -2164,12 +2213,12 @@ mod windows_engine {
                 (config.duration_seconds * f64::from(sample_rate)).ceil() as u64;
             let mut active_track_ids = Vec::new();
             let mut active_midi_track_ids = Vec::new();
-            let mut tracks = Vec::with_capacity(eligible.len());
+            let mut tracks = Vec::with_capacity(config.tracks.len());
             let mut track_controls = std::collections::HashMap::new();
-            let mut track_metrics = Vec::with_capacity(eligible.len());
+            let mut track_metrics = Vec::with_capacity(config.tracks.len());
             let mut previews = std::collections::HashMap::new();
             let mut plugin_parameters = std::collections::HashMap::new();
-            for track in eligible {
+            for track in &config.tracks {
                 let track_control = std::sync::Arc::new(TrackMixControls {
                     gain_bits: AtomicU32::new(db_to_gain(track.gain_db).to_bits()),
                     pan_bits: AtomicU32::new(track.pan.clamp(-1.0, 1.0).to_bits()),
@@ -2262,7 +2311,7 @@ mod windows_engine {
                         format!("Piste MIDI {} · {name} : {error}", track.name)
                     })?;
                 let mut effects = Vec::new();
-                for effect in track.effects.into_iter().filter(|effect| effect.enabled) {
+                for effect in track.effects.iter().filter(|effect| effect.enabled) {
                     let processor = load_processor(
                         &effect.plugin_path,
                         &effect.parameters,
@@ -2360,14 +2409,14 @@ mod windows_engine {
                     );
                 }
                 tracks.push(TrackRuntime {
-                    program: track.program.unwrap_or_else(|| "piano".into()),
+                    program: track.program.clone().unwrap_or_else(|| "piano".into()),
                     is_midi,
                     pcm,
                     clips,
                     controls: track_control,
                     instrument,
                     effects,
-                    notes: track.notes,
+                    notes: track.notes.clone(),
                     midi_events,
                     controllers,
                     controller_lanes,
@@ -2385,6 +2434,9 @@ mod windows_engine {
                     last_seek_generation: u64::MAX,
                     latency_frames,
                     aligned_generation: u64::MAX,
+                    aligned_input: 0,
+                    aligned_read: REALTIME_BLOCK_SIZE,
+                    aligned_block: [[0.0; 2]; REALTIME_BLOCK_SIZE],
                     peak_micros,
                     preview,
                 });
@@ -2392,7 +2444,7 @@ mod windows_engine {
             duration_frames = duration_frames.max(1);
             let transport = std::sync::Arc::new(Transport {
                 position_frames: AtomicU64::new(0),
-                seek_generation: AtomicU64::new(0),
+                pending_seek: AtomicU64::new(u64::MAX),
                 playing: AtomicBool::new(false),
                 sample_rate,
                 duration_frames,
@@ -2412,6 +2464,7 @@ mod windows_engine {
                 scratch: [[0.0; 2]; REALTIME_BLOCK_SIZE],
                 track_scratch: [[0.0; 2]; REALTIME_BLOCK_SIZE],
                 was_playing: false,
+                seek_generation: 0,
             };
             let format = supported.sample_format();
             let stream = match format {
