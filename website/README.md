@@ -2,6 +2,8 @@
 
 Package Next.js (App Router) bilingue **FR / EN** pour présenter Song Maker : landing animée, frames UI reconstruites, exemples audio, documentation MDX.
 
+La page **Nouveautés** distingue les fonctionnalités de la branche principale de celles du dernier installateur GitHub. Les guides FR et EN décrivent la disponibilité des parcours ajoutés après la dernière version. Les informations de téléchargement suivent les versions publiées.
+
 ## Lancer en local
 
 Depuis la racine du monorepo :

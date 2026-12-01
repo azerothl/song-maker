@@ -23,6 +23,26 @@ The standard **HTDemucs** model separates vocals, drums, bass, and other sounds.
 
 Export your mix as **WAV**, **FLAC**, or **MP3**. If Song Maker cannot find ffmpeg, set its path with `SONG_MAKER_FFMPEG`.
 
+## Clip editing and separation
+
+These workflows are available from v0.5.0. [What’s new](/en/docs/whats-new)
+
+### Compare takes and edit a clip
+
+Choose two takes and set a shared range in the take comparison view. Loop the range or match playback levels to compare the same passage. The source files stay intact.
+
+In Studio, select a clip to open its inspector. **Replace a passage** inserts an excerpt from an existing take with short crossfades. Set the start in the clip, the start in the take and the duration. Use an unlocked audio track with a single clip and no stretching or pitch shift. `Ctrl+Z` undoes the replacement.
+
+### Separate a clip and review the result
+
+Select a supported audio clip, choose a model and click **Separate this clip**. While soloing a stem, blend in the original mix to hear the track in context.
+
+The optional **Bandit v2** prototype separates dialogue, music and sound effects. In **Audition and reclassify the passage**, compare the suggested range in **Music**, **Sound effects** and **Original mix**. Listen to the range in **Music** before moving it to **Sound effects**. Percussion can still trigger false suggestions, and some sound effects are missed. [Setup, licenses and limitations](https://github.com/azerothl/song-maker/blob/main/docs/bandit-v2-studio.md)
+
+### Export timestamped clips
+
+Under **Export**, choose **Timestamped clips**. Audition up to the first ten seconds of each clip, then select what to export. Song Maker writes a WAV per clip and JSON and CSV manifests with each clip’s timeline position. The render includes clip gain, fades, tempo and pitch settings.
+
 ## LoRA
 
 The YuE2/GGUF weights listed by the project use the **CC BY-NC 4.0** license. This license restricts commercial use; review the terms before commercial use.
