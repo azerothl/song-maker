@@ -26,6 +26,7 @@ type ScoreWorkspaceProps = {
   scoreOnlyDisabledReason: string;
   form: FormInput;
   generations: GenerationSummary[];
+  generationEngine?: string;
   playbackSources: PlaybackSources | null;
   onGenerateScoreOnly: () => Promise<void>;
   onRenderFromScore: (sourceGenId: string, count: number) => Promise<void>;
@@ -54,6 +55,7 @@ export function ScoreWorkspace({
   scoreOnlyDisabledReason,
   form,
   generations,
+  generationEngine,
   playbackSources,
   onGenerateScoreOnly,
   onRenderFromScore,
@@ -75,6 +77,9 @@ export function ScoreWorkspace({
   setScoreOpen,
   onUndoExtraction,
 }: ScoreWorkspaceProps) {
+  const repriseGenerationBlockedReason = generationEngine === "ace_step"
+    ? t("sheetsage.generation.requiresYue2")
+    : null;
   return (
     <section
       className="song-workspace-panel wide"
@@ -194,12 +199,14 @@ export function ScoreWorkspace({
             form={form}
             playbackSources={playbackSources}
             busy={busy}
+            generationBlockedReason={repriseGenerationBlockedReason}
             hideTitle
             playbackSeconds={playback?.current ?? 0}
             playbackReady={Boolean(playback?.ready)}
             onSeekPlayback={playback?.seek}
             onOpenScoreDraft={onSheetsageOpenScoreDraft}
             onConfirmGenerate={async (confirmedAbc, cot) => {
+              if (repriseGenerationBlockedReason) return;
               setBusy(true);
               setError(null);
               try {

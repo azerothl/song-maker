@@ -29,6 +29,23 @@ it("explains how to recover from a YuE2 memory allocation failure", () => {
   assert.match(result.details ?? "", /prefix-state graph/);
 });
 
+it("gives each ACE-Step prerequisite an action in both languages", () => {
+  setAppLocale("fr");
+  const cases = [
+    ["Lisez et acceptez l’information de licence ACE-Step avant de l’utiliser.", "error.aceStepLicense", /avis de licence/],
+    ["Les poids ACE-Step sont absents ou incomplets; réinstallez-les depuis Paramètres → Modèle.", "error.aceStepModelUnavailable", /Installez-le/],
+    ["Avant une génération ACE-Step dans le profil Commercial, lisez et acceptez l’avertissement dans Paramètres → Modèle.", "error.aceStepCommercialNotice", /ce profil Commercial/],
+    ["ACE-Step génère l’audio depuis un prompt; la génération de partition, la continuation YuE2 et le rendu depuis un score restent disponibles avec YuE2.", "error.aceStepScoreUnsupported", /Sélectionnez YuE2/],
+  ] as const;
+  for (const [raw, key, action] of cases) {
+    const { message, details } = presentGlobalError(raw);
+    assert.match(message, action);
+    assert.match(message, /Paramètres > Modèle de génération/);
+    assert.match(englishCatalog()[key] ?? "", /Settings > Generation model/);
+    assert.equal(details, raw);
+  }
+});
+
 it("turns a full project disk into a clear recovery action", () => {
   setAppLocale("fr");
   const result = presentGlobalError("Espace insuffisant sur le disque. (os error 112)");
