@@ -44,8 +44,8 @@
     },
     "news": {
       "eyebrow": "Installateur publié · v{version}",
-      "title": "Les nouveautés de Studio",
-      "body": "La v{version} ajoute un piano roll plus complet, la séparation de clips avec Bandit v2 et l’export de clips horodatés.",
+      "title": "Correctif de lecture VST3",
+      "body": "La v{version} utilise l’instrument VST3 affecté à la piste pour la préécoute MIDI et améliore sa détection.",
       "whatsNew": "Lire les nouveautés",
       "setup": "Guide de configuration",
       "batch": "Structure du fichier batch"
@@ -299,7 +299,7 @@
     "eyebrow": "Song Maker v{version}",
     "title": "Télécharger Song Maker",
     "intro": "Choisissez la version prévue pour votre système. Le moteur audio et les modèles se téléchargent séparément pendant la configuration initiale.",
-    "whatsNew": "La v{version} enrichit le montage, l’édition MIDI et les inserts VST3 sous Windows. Elle ajoute aussi Bandit v2 en option pour séparer dialogues, musique et bruitages.",
+    "whatsNew": "La v{version} corrige la préécoute et la lecture des instruments VST3 sous Windows.",
     "whatsNewCta": "Voir les nouveautés de la version",
     "setupCta": "Configuration",
     "batchCta": "Fichier batch JSON",

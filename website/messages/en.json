@@ -44,8 +44,8 @@
     },
     "news": {
       "eyebrow": "Published installer · v{version}",
-      "title": "What’s new in Studio",
-      "body": "Version {version} adds a more capable piano roll, clip separation with Bandit v2 and timestamped clip exports.",
+      "title": "VST3 playback fix",
+      "body": "Version {version} uses the assigned VST3 instrument for MIDI audition and improves instrument detection.",
       "whatsNew": "What’s new",
       "setup": "Setup guide",
       "batch": "Batch file structure"
@@ -299,7 +299,7 @@
     "eyebrow": "Song Maker v{version}",
     "title": "Download Song Maker",
     "intro": "Choose the version for your system. The audio engine and models download separately during setup.",
-    "whatsNew": "Version {version} improves clip editing, MIDI editing and VST3 inserts on Windows. It also adds optional Bandit v2 separation for dialogue, music and sound effects.",
+    "whatsNew": "Version {version} fixes VST3 instrument audition and playback on Windows.",
     "whatsNewCta": "See what’s new in this version",
     "setupCta": "Setup",
     "batchCta": "Batch JSON file",
