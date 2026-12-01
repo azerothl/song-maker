@@ -5,6 +5,7 @@ use crate::models::{Clip, MixDoc, MixTrack};
 use crate::paths::{atomic_write_json, ensure_dir};
 use crate::pins::{BIT_DEPTH, CHANNELS, SAMPLE_RATE};
 use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
+use std::io::{BufWriter, Seek, Write};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -259,7 +260,7 @@ pub fn new_mix_from_separation(
     }
 }
 
-fn db_to_linear(db: f32) -> f32 {
+pub(crate) fn db_to_linear(db: f32) -> f32 {
     10f32.powf(db / 20.0)
 }
 
@@ -276,7 +277,12 @@ fn ms_to_samples(ms: i64) -> usize {
     (ms * SAMPLE_RATE as i64 / 1000) as usize
 }
 
-fn fade_gain(pos_in_clip: usize, duration_samples: usize, fade_in: usize, fade_out: usize) -> f32 {
+pub(crate) fn fade_gain(
+    pos_in_clip: usize,
+    duration_samples: usize,
+    fade_in: usize,
+    fade_out: usize,
+) -> f32 {
     if duration_samples == 0 {
         return 0.0;
     }
@@ -724,6 +730,21 @@ pub fn write_interleaved_f32_wav(
     channels: u16,
     out_wav: &Path,
 ) -> Result<(), String> {
+    write_interleaved_f32_wav_to(pcm_le, sample_rate, channels, || {
+        if let Some(parent) = out_wav.parent() {
+            ensure_dir(parent).map_err(|e| e.to_string())?;
+        }
+        let file = std::fs::File::create(out_wav).map_err(|e| e.to_string())?;
+        Ok(BufWriter::new(file))
+    })
+}
+
+pub(crate) fn write_interleaved_f32_wav_to<W: Write + Seek>(
+    pcm_le: &[u8],
+    sample_rate: u32,
+    channels: u16,
+    open_output: impl FnOnce() -> Result<W, String>,
+) -> Result<(), String> {
     if channels == 0 || !pcm_le.len().is_multiple_of(4 * channels as usize) {
         return Err("Tampon PCM invalide (attendu f32 LE entrelacé).".into());
     }
@@ -734,16 +755,13 @@ pub fn write_interleaved_f32_wav(
     }
     let frame_bytes = 4 * channels as usize;
     let frames = pcm_le.len() / frame_bytes;
-    if let Some(parent) = out_wav.parent() {
-        ensure_dir(parent).map_err(|e| e.to_string())?;
-    }
     let spec = WavSpec {
         channels: CHANNELS,
         sample_rate: SAMPLE_RATE,
         bits_per_sample: BIT_DEPTH,
         sample_format: SampleFormat::Int,
     };
-    let mut writer = WavWriter::create(out_wav, spec).map_err(|e| e.to_string())?;
+    let mut writer = WavWriter::new(open_output()?, spec).map_err(|e| e.to_string())?;
     let max_i = (1i32 << 23) - 1;
     for i in 0..frames {
         let base = i * frame_bytes;

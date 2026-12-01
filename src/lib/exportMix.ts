@@ -4,6 +4,9 @@ import {
   type MixTrackRenderInput,
 } from "@song-maker/mix-production";
 import { api } from "./api";
+import { fetchDecode } from "./playback";
+import type { TimedClipPcmRequest, TimedClipPcmResponse } from "./timedClipPcm.worker";
+import { t } from "../ui/i18n";
 import {
   bakeMixPcm,
   decodeMixStems,
@@ -16,7 +19,7 @@ import {
   getProductionTempoBpm,
   getProductionToolkit,
 } from "./productionState";
-import type { MixDoc, PlaybackSources, ProjectDoc } from "./types";
+import type { MixDoc, PlaybackSources, ProjectDoc, TimedClip } from "./types";
 import type { ScoreDocument } from "./score";
 import { hasArrangementMidi, renderMidiMixStems } from "./midiMixRender";
 import {
@@ -298,6 +301,76 @@ export async function exportAlignedStems(
     paths.push(path);
   }
   return paths;
+}
+
+export const TIMED_CLIP_PREVIEW_MS = 10_000;
+const TIMED_CLIP_SAMPLE_RATE = 48_000;
+
+/** Keep the same clip tempo and pitch processing used by Studio playback. */
+async function renderTimedClipPcm(
+  context: BaseAudioContext, entry: TimedClip, projectTempoBpm: number | undefined, limitMs: number, signal?: AbortSignal,
+): Promise<string> {
+  const { path, clip } = entry.processing!;
+  if (!path) throw new Error(t("export.clips.sourceMissing", { name: entry.filename }));
+  signal?.throwIfAborted();
+  const source = await fetchDecode(context, path);
+  signal?.throwIfAborted();
+
+  // Rendering the original clip before taking its prefix preserves the export's
+  // stretch context and fade timing. Run that work off the UI thread.
+  const worker = new Worker(new URL("./timedClipPcm.worker.ts", import.meta.url), { type: "module" });
+  let cancel: (() => void) | undefined;
+  try {
+    const pcm = await new Promise<ArrayBuffer>((resolve, reject) => {
+      cancel = () => reject(signal?.reason);
+      signal?.addEventListener("abort", cancel, { once: true });
+      worker.onmessage = ({ data }: MessageEvent<TimedClipPcmResponse>) => {
+        if ("error" in data) reject(new Error(data.error));
+        else resolve(data.pcm);
+      };
+      worker.onerror = (error) => reject(new Error(error.message));
+      worker.onmessageerror = () => reject(new Error(t("export.clips.previewFailed")));
+      const left = source.getChannelData(0).slice();
+      const right = source.numberOfChannels > 1 ? source.getChannelData(1).slice() : null;
+      const request: TimedClipPcmRequest = {
+        left, right, clip: { ...clip, startMs: 0 }, sampleRate: context.sampleRate, projectTempoBpm, limitMs,
+      };
+      worker.postMessage(request, right ? [left.buffer, right.buffer] : [left.buffer]);
+    });
+    signal?.throwIfAborted();
+    return new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(reader.error);
+      reader.onload = () => resolve(String(reader.result).split(",", 2)[1]!);
+      reader.readAsDataURL(new Blob([pcm]));
+    });
+  } finally {
+    if (cancel) signal?.removeEventListener("abort", cancel);
+    worker.terminate();
+  }
+}
+
+export async function exportTimestampedClips(projectId: string, mix: MixDoc, clips: TimedClip[]): Promise<string> {
+  const processed: Record<string, string> = {};
+  const transformed = clips.filter(clip => clip.processing);
+  if (transformed.length) {
+    const context = new OfflineAudioContext(2, 1, TIMED_CLIP_SAMPLE_RATE);
+    const projectTempoBpm = getProductionTempoBpm() ?? mix.tempoMap?.[0]?.quarterBpm;
+    for (const clip of transformed) {
+      processed[clip.filename] = await renderTimedClipPcm(context, clip, projectTempoBpm, clip.duration_ms);
+    }
+  }
+  return api.exportTimedClips(projectId, mix.id, clips, processed);
+}
+
+export async function previewTimestampedClip(projectId: string, mix: MixDoc, clip: TimedClip, signal?: AbortSignal): Promise<Blob> {
+  const projectTempoBpm = getProductionTempoBpm() ?? mix.tempoMap?.[0]?.quarterBpm;
+  const processed = clip.processing
+    ? await renderTimedClipPcm(new OfflineAudioContext(2, 1, TIMED_CLIP_SAMPLE_RATE), clip, projectTempoBpm, TIMED_CLIP_PREVIEW_MS, signal)
+    : null;
+  signal?.throwIfAborted();
+  const wav = await api.previewTimedClip(projectId, mix.id, clip, processed);
+  return new Blob([wav], { type: "audio/wav" });
 }
 
 export async function planPortablePackage(

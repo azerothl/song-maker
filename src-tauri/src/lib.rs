@@ -225,6 +225,9 @@ pub fn run() {
             commands::mix::read_preview_audio,
             commands::mix::export_audio,
             commands::mix::export_pcm_audio,
+            commands::timed_clips::plan_timed_clips,
+            commands::timed_clips::preview_timed_clip,
+            commands::timed_clips::export_timed_clips,
             // Capture et import audio utilisateur
             commands::capture::import_user_audio_track,
             commands::capture::import_generation_as_user_track,
