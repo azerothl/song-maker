@@ -1,9 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
-import type { MixDoc, PlaybackSources, ProjectDoc } from "../lib/types";
+import type { MixDoc, PlaybackSources, ProjectDoc, TimedClip } from "../lib/types";
 import { api } from "../lib/api";
 import {
   exportAlignedStems,
   exportProjectAudio,
+  exportTimestampedClips,
 } from "../lib/exportMix";
 import {
   defaultExportOptions,
@@ -18,6 +19,8 @@ import type { ScoreDocument } from "../lib/score";
 import { hasArrangementMidi } from "../lib/midiMixRender";
 import { AnchoredPopin } from "./AnchoredPopin";
 import { ExportWizard } from "./ExportWizard";
+import { TimedClipPreview } from "./TimedClipPreview";
+
 
 type Props = {
   project: ProjectDoc;
@@ -84,6 +87,33 @@ export function ExportDialog({
     );
   }, [mix?.id, opts.mode, aiTracks]);
 
+  const [clipPlan, setClipPlan] = useState<TimedClip[] | null>(null);
+  const [clipPlanError, setClipPlanError] = useState(false);
+  const [clipSelection, setClipSelection] = useState<string[]>([]);
+  const [previewFilename, setPreviewFilename] = useState<string | null>(null);
+  const mixId = mix?.id;
+  useEffect(() => {
+    if (!open || opts.mode !== "clips") return;
+    let current = true;
+    setClipPlan(null);
+    setClipPlanError(false);
+    setClipSelection([]);
+    setPreviewFilename(null);
+    if (mixId) {
+      void api.planTimedClips(project.id, mixId).then(
+        (plan) => {
+          if (!current) return;
+          setClipPlan(plan);
+          setClipSelection(plan.map((clip) => clip.filename));
+        },
+        () => { if (current) setClipPlanError(true); },
+      );
+    } else {
+      setClipPlan([]);
+    }
+    return () => { current = false; };
+  }, [open, opts.mode, project.id, mixId, mix?.tracks]);
+
   const controls = visibleExportControls(opts.format);
   const hasExportAudio = hasArrangementMidi(mix, scoreDocument) || Boolean(project.activeGenerationId) || Boolean(
     project.activeMixId && mix?.tracks.some(track =>
@@ -103,22 +133,35 @@ export function ExportDialog({
     opts.mode === "stems" &&
     (selected.length === 0 || aiTracks.length === 0);
   const exportDisabledReason = useMemo(() => {
+    if (opts.mode === "clips") {
+      if (clipPlanError) return t("export.clips.loadError");
+      if (clipPlan === null) return t("export.clips.loading");
+      if (clipPlan.length === 0) return t("export.clips.empty");
+      if (clipSelection.length === 0) return t("export.clips.noSelection");
+    }
     if (opts.mode !== "stems") return null;
     if (aiTracks.length === 0) return t("export.tracks.disabledNoStems");
     if (selected.length === 0) return t("export.tracks.disabledNoneSelected");
     return null;
-  }, [opts.mode, aiTracks.length, selected.length]);
+  }, [opts.mode, aiTracks.length, selected.length, clipPlan, clipPlanError, clipSelection.length]);
   const exportBlockedNotBusy = Boolean(exportDisabledReason) && !busy;
   const showAlignedStems =
     opts.mode === "mix" && mix && sources && opts.format !== "mp3";
   const isPackageMode = opts.mode === "package";
 
   const onExport = async () => {
-    if (stemsExportBlocked) return;
+    if (exportDisabledReason) return;
+    setPreviewFilename(null);
     onBusy(true);
     onError(null);
     setResultMessage(null);
     try {
+      if (opts.mode === "clips" && mix && clipPlan) {
+        const path = await exportTimestampedClips(project.id, mix,
+          clipPlan.filter((clip) => clipSelection.includes(clip.filename)));
+        setResultMessage(t("export.dialog.result", { path }));
+        return;
+      }
       if (opts.mode === "stems") {
         if (!mix || selected.length === 0) {
           onError(t("export.tracks.disabledNoStems"));
@@ -243,6 +286,18 @@ export function ExportDialog({
               <input
                 type="radio"
                 name="export-mode"
+                checked={opts.mode === "clips"}
+                onChange={() => {
+                  setResultMessage(null);
+                  setOpts((o) => ({ ...o, mode: "clips" }));
+                }}
+              />
+              {t("export.clips.mode")}
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="export-mode"
                 checked={opts.mode === "package"}
                 onChange={() => setOpts((o) => ({ ...o, mode: "package" }))}
               />
@@ -357,7 +412,45 @@ export function ExportDialog({
             </>
           )}
 
-          {!isPackageMode && (
+          {opts.mode === "clips" && (
+            <fieldset disabled={busy}>
+              <legend>{t("export.clips.preview")}</legend>
+              <p className="hint">{t("export.clips.hint")}</p>
+              {!!clipPlan?.length && (
+                <ul className="export-stem-list">
+                  {clipPlan.map((clip) => (
+                    <li key={clip.filename} className="export-clip-row">
+                      <label>
+                        <input type="checkbox" checked={clipSelection.includes(clip.filename)}
+                          onChange={(event) => {
+                            const checked = event.currentTarget.checked;
+                            setClipSelection((previous) => checked
+                              ? [...previous, clip.filename]
+                              : previous.filter((filename) => filename !== clip.filename));
+                          }} />
+                        <span><strong>{clip.filename}</strong><br />
+                          {t("export.clips.position", { track: clip.track, start: clip.start_ms,
+                            duration: clip.duration_ms })}
+                        </span>
+                      </label>
+                      <button type="button" className="btn"
+                        aria-label={t("export.clips.listenNamed", { name: clip.filename })}
+                        aria-expanded={previewFilename === clip.filename && !busy}
+                        onClick={() => setPreviewFilename((previous) =>
+                          previous === clip.filename ? null : clip.filename)}>
+                        {t(previewFilename === clip.filename ? "export.clips.closeListen" : "export.clips.listen")}
+                      </button>
+                      {mix && !busy && previewFilename === clip.filename && (
+                        <TimedClipPreview projectId={project.id} mix={mix} clip={clip} />
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </fieldset>
+          )}
+
+          {!isPackageMode && opts.mode !== "clips" && (
             <label data-testid="export-pack">
               {t("export.tracks.pack")}
               <select

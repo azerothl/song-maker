@@ -9112,6 +9112,25 @@ details[open] > summary {
   gap: 0.55rem;
 }
 
+.export-clip-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.3rem 0.65rem;
+}
+
+.export-clip-row label span {
+  overflow-wrap: anywhere;
+}
+
+.export-clip-audio {
+  grid-column: 1 / -1;
+}
+
+.export-clip-audio audio {
+  width: 100%;
+}
+
 .separation-recommend-popin .sep-quality-main {
   min-height: 44px;
 }

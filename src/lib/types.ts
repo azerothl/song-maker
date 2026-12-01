@@ -69,6 +69,17 @@ export type FormInput = {
   inpaintEndMs?: number | null;
 };
 
+export type TimedClip = {
+  clip_id: string;
+  track: string;
+  track_id: string;
+  filename: string;
+  start_ms: number;
+  duration_ms: number;
+  source_offset_ms: number;
+  processing?: { path: string | null; clip: MixClip };
+};
+
 export type MixClip = {
   id: string;
   trackId: string;

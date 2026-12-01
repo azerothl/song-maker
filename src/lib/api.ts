@@ -452,6 +452,13 @@ export const api = {
         pack: options?.pack ?? null,
       },
     }),
+  planTimedClips: (id: string, mixId: string) =>
+    invoke<import("./types").TimedClip[]>("plan_timed_clips", { id, mixId }),
+  previewTimedClip: (id: string, mixId: string, selection: import("./types").TimedClip, processed: string | null) =>
+    invoke<ArrayBuffer>("preview_timed_clip", { id, mixId, selection, processed }),
+  exportTimedClips: (id: string, mixId: string, selection: import("./types").TimedClip[],
+    processed: Record<string, string>) =>
+    invoke<string>("export_timed_clips", { id, mixId, selection, processed }),
   exportPcmAudio: (
     id: string,
     req: {

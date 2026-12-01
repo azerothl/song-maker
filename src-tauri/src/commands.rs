@@ -33,6 +33,7 @@ pub mod settings;
 pub mod shared;
 pub mod sheetsage_cmds;
 pub mod sync;
+pub mod timed_clips;
 pub mod user_library;
 pub mod versions;
 

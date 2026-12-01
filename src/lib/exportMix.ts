@@ -4,6 +4,8 @@ import {
   type MixTrackRenderInput,
 } from "@song-maker/mix-production";
 import { api } from "./api";
+import { fetchDecode } from "./playback";
+import { t } from "../ui/i18n";
 import {
   bakeMixPcm,
   decodeMixStems,
@@ -16,7 +18,7 @@ import {
   getProductionTempoBpm,
   getProductionToolkit,
 } from "./productionState";
-import type { MixDoc, PlaybackSources, ProjectDoc } from "./types";
+import type { MixDoc, PlaybackSources, ProjectDoc, TimedClip } from "./types";
 import type { ScoreDocument } from "./score";
 import { hasArrangementMidi, renderMidiMixStems } from "./midiMixRender";
 import {
@@ -298,6 +300,55 @@ export async function exportAlignedStems(
     paths.push(path);
   }
   return paths;
+}
+
+export const TIMED_CLIP_PREVIEW_MS = 10_000;
+const TIMED_CLIP_SAMPLE_RATE = 48_000;
+
+/** Keep the same clip tempo and pitch processing used by Studio playback. */
+async function renderTimedClipPcm(
+  context: BaseAudioContext, entry: TimedClip, projectTempoBpm: number | undefined, limitMs: number,
+): Promise<string> {
+  const { path, clip } = entry.processing!;
+  if (!path) throw new Error(t("export.clips.sourceMissing", { name: entry.filename }));
+  const source = await fetchDecode(context, path);
+  const left = source.getChannelData(0);
+  const right = source.numberOfChannels > 1 ? source.getChannelData(1) : left;
+  const placed = placeClipsOnTimeline(left, right, [{ ...clip, startMs: 0 }], context.sampleRate, { projectTempoBpm });
+  const frames = Math.min(placed.frameCount, Math.round(limitMs * context.sampleRate / 1000));
+  const interleaved = new Float32Array(2 * frames);
+  for (let frame = 0; frame < frames; frame++) {
+    interleaved[2 * frame] = placed.left[frame]!;
+    interleaved[2 * frame + 1] = placed.right[frame]!;
+  }
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error);
+    reader.onload = () => resolve(String(reader.result).split(",", 2)[1]!);
+    reader.readAsDataURL(new Blob([interleaved.buffer]));
+  });
+}
+
+export async function exportTimestampedClips(projectId: string, mix: MixDoc, clips: TimedClip[]): Promise<string> {
+  const processed: Record<string, string> = {};
+  const transformed = clips.filter(clip => clip.processing);
+  if (transformed.length) {
+    const context = new OfflineAudioContext(2, 1, TIMED_CLIP_SAMPLE_RATE);
+    const projectTempoBpm = getProductionTempoBpm() ?? mix.tempoMap?.[0]?.quarterBpm;
+    for (const clip of transformed) {
+      processed[clip.filename] = await renderTimedClipPcm(context, clip, projectTempoBpm, clip.duration_ms);
+    }
+  }
+  return api.exportTimedClips(projectId, mix.id, clips, processed);
+}
+
+export async function previewTimestampedClip(projectId: string, mix: MixDoc, clip: TimedClip): Promise<Blob> {
+  const projectTempoBpm = getProductionTempoBpm() ?? mix.tempoMap?.[0]?.quarterBpm;
+  const processed = clip.processing
+    ? await renderTimedClipPcm(new OfflineAudioContext(2, 1, TIMED_CLIP_SAMPLE_RATE), clip, projectTempoBpm, TIMED_CLIP_PREVIEW_MS)
+    : null;
+  const wav = await api.previewTimedClip(projectId, mix.id, clip, processed);
+  return new Blob([wav], { type: "audio/wav" });
 }
 
 export async function planPortablePackage(
