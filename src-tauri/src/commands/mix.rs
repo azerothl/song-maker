@@ -675,6 +675,43 @@ pub fn render_preview(id: String) -> Result<String, String> {
     Ok(playback.display().to_string())
 }
 
+fn isolation_original(
+    folder: &Path,
+    mix: &MixDoc,
+    track: &MixTrack,
+    path: &Path,
+) -> Option<String> {
+    use super::clip_separation::{clip_stem_dir, valid_id};
+    let directory = if track.ai_separated && valid_id(&mix.separation_id) {
+        folder.join("separations").join(&mix.separation_id)
+    } else {
+        let group = track
+            .id
+            .strip_prefix("trk-clip-")?
+            .strip_suffix(&format!("-{}", track.role))?
+            .parse::<uuid::Uuid>()
+            .ok()?;
+        folder.join(clip_stem_dir(group))
+    };
+    let original = directory.join(if track.ai_separated {
+        "input-44100.wav"
+    } else {
+        "original.wav"
+    });
+    if !original.is_file() {
+        return None;
+    }
+    let project_root = folder.canonicalize().ok()?;
+    let directory = directory.canonicalize().ok()?;
+    if !directory.starts_with(project_root)
+        || path.canonicalize().ok()?.parent()? != directory
+        || original.canonicalize().ok()?.parent()? != directory
+    {
+        return None;
+    }
+    Some(original.display().to_string())
+}
+
 /// Chemins absolus de la prise active et des stems / pistes utilisateur float32 pour Web Audio.
 #[tauri::command]
 pub fn playback_sources(id: String) -> Result<PlaybackSources, String> {
@@ -716,6 +753,7 @@ pub fn playback_sources(id: String) -> Result<PlaybackSources, String> {
                 name: track.name.clone(),
                 track_id: track.id.clone(),
                 path: abs.display().to_string(),
+                isolation_original: isolation_original(&folder, &mix, track, &abs),
             });
         }
         if !stems.is_empty() {
