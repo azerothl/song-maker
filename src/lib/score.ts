@@ -17,6 +17,7 @@ import {
   type CotProfile,
   type MergeConflictResolution,
   type MidiImportResult,
+  type MidiControllerEvent,
   type ModeName,
   type ScoreDocument,
   type ScoreDocumentDiff,
@@ -34,6 +35,7 @@ export type {
   CotProfile,
   MergeConflictResolution,
   MidiImportResult,
+  MidiControllerEvent,
   ModeName,
   ScoreDocument,
   ScoreDocumentDiff,
@@ -362,6 +364,7 @@ export function addNote(
     durationTick: number;
     pitch: number;
     velocity: number;
+    channel?: number;
   },
 ): ScoreDocument {
   return {
@@ -372,6 +375,18 @@ export function addNote(
       if (v.id !== voiceId) return v;
       return { ...v, notes: [...v.notes, note] };
     }),
+  };
+}
+
+export function replaceVoiceControllers(
+  doc: ScoreDocument, voiceId: string, midiControllers: MidiControllerEvent[],
+): ScoreDocument {
+  if (!doc.voices.some(voice => voice.id === voiceId)) return doc;
+  return {
+    ...doc,
+    version: doc.version + 1,
+    source: "manual",
+    voices: doc.voices.map(voice => voice.id === voiceId ? { ...voice, midiControllers } : voice),
   };
 }
 

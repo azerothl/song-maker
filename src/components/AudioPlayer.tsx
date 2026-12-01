@@ -8,6 +8,8 @@ import { MixBakeStatusIndicator } from "./MixBakeStatusIndicator";
 import { PlaybackTime } from "./PlaybackTime";
 import { Waveform } from "./Waveform";
 import { TAKE_PREVIEW_PLAY_EVENT } from "./TakePreviewPlayer";
+import { hasArrangementMidi } from "../lib/midiMixRender";
+import { MidiPlaybackPosition } from "./MidiPlaybackPosition";
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
@@ -26,6 +28,7 @@ export type PlaybackView = {
   peaksByTrack: Record<string, Float32Array>;
   mixPeaks: Float32Array | null;
   seek: (seconds: number) => void;
+  setLoop?: (loop: { start: number; end: number } | null) => void;
   toggle: () => Promise<void>;
   playing: boolean;
   loading: boolean;
@@ -103,7 +106,7 @@ export function AudioPlayer({
   }
   const [snap, setSnap] = useState<PlaybackSnapshot>(emptySnap);
   const hasAudioSource = Boolean(sources?.generationWav || sources?.stems?.length);
-  const hasMidiSource = Boolean(scoreDocument?.voices.some((voice) => voice.notes.length > 0));
+  const hasMidiSource = hasArrangementMidi(mix, scoreDocument);
   const effectiveSources = hasAudioSource ? sources : null;
   const key = sourcesKey(effectiveSources);
   const sourcesRef = useRef(effectiveSources);
@@ -151,6 +154,7 @@ export function AudioPlayer({
         peaksByTrack,
         mixPeaks: next.mixPeaks,
         seek: (seconds: number) => engine.seek(seconds),
+        setLoop: engine.setLoop,
         toggle: togglePlayback,
         playing: next.playing,
         loading: next.loading,
@@ -179,6 +183,7 @@ export function AudioPlayer({
       peaksByTrack,
       mixPeaks: next.mixPeaks,
       seek: (seconds: number) => engine.seek(seconds),
+      setLoop: engine.setLoop,
       toggle: togglePlayback,
       playing: next.playing,
       loading: next.loading,
@@ -243,7 +248,8 @@ export function AudioPlayer({
     return () => window.removeEventListener("keydown", onKey);
   }, [engine, onError]);
 
-  const showMixWave = snap.mode === "stems" && !delegateTransport;
+  const midiOnly = !hasAudioSource && hasMidiSource;
+  const showMixWave = snap.mode === "stems" && !delegateTransport && !midiOnly;
   const showStereoWave = snap.mode === "generation";
   const mainWaveStatus =
     snap.loading || !snap.ready
@@ -289,6 +295,8 @@ export function AudioPlayer({
           {t("player.emptyHint")}
         </div>
       )}
+      {!delegateTransport && midiOnly && <MidiPlaybackPosition current={snap.current} duration={snap.duration}
+        onSeek={snap.ready ? seconds => engine.seek(seconds) : undefined} />}
 
       {!delegateTransport && (
         <div className="player">

@@ -2,6 +2,8 @@
  * Web MIDI input helpers (#96).
  */
 
+import type { MidiControllerEvent } from "@song-maker/score-engine";
+
 export type MidiInputDevice = {
   id: string;
   name: string;
@@ -11,8 +13,16 @@ export type MidiNoteMessage = {
   type: "noteon" | "noteoff";
   pitch: number;
   velocity: number;
+  channel: number;
   timeStamp: number;
 };
+
+type MidiControllerMessage = Omit<MidiControllerEvent, "tick" | "id"> & {
+  type: "controller";
+  timeStamp: number;
+};
+
+type MidiInputMessage = MidiNoteMessage | MidiControllerMessage;
 
 export async function requestMidiAccess(): Promise<MIDIAccess | null> {
   if (typeof navigator === "undefined" || !navigator.requestMIDIAccess) {
@@ -41,20 +51,25 @@ export function listMidiInputs(access: MIDIAccess | null): MidiInputDevice[] {
 export function parseMidiMessage(
   data: Uint8Array,
   timeStamp: number,
-): MidiNoteMessage | null {
-  if (data.length < 2) return null;
+): MidiInputMessage | null {
+  if (data.length < 3 || data[1] > 127 || data[2] > 127) return null;
   const status = data[0]! & 0xf0;
+  const channel = data[0]! & 15;
   const pitch = data[1]!;
   const velocity = data.length > 2 ? data[2]! : 0;
   if (status === 0x90) {
     if (velocity === 0) {
-      return { type: "noteoff", pitch, velocity: 0, timeStamp };
+      return { type: "noteoff", pitch, velocity: 0, channel, timeStamp };
     }
-    return { type: "noteon", pitch, velocity, timeStamp };
+    return { type: "noteon", pitch, velocity, channel, timeStamp };
   }
   if (status === 0x80) {
-    return { type: "noteoff", pitch, velocity, timeStamp };
+    return { type: "noteoff", pitch, velocity, channel, timeStamp };
   }
+  if (status === 0xe0) return { type: "controller", kind: "pitchBend", channel, value: pitch | (velocity << 7), timeStamp };
+  if (status === 0xb0 && (pitch === 1 || pitch === 64)) return {
+    type: "controller", kind: pitch === 1 ? "modulation" : "sustain", channel, value: velocity, timeStamp,
+  };
   return null;
 }
 
@@ -76,7 +91,7 @@ function findInput(
 export function subscribeMidiInput(
   access: MIDIAccess | null,
   deviceId: string | null,
-  onMessage: (msg: MidiNoteMessage) => void,
+  onMessage: (msg: MidiInputMessage) => void,
 ): MidiInputSubscription {
   if (!access || !deviceId) {
     return { disconnect: () => undefined };

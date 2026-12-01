@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { AnchoredPopin } from "../AnchoredPopin";
 import { PopinCloseButton } from "../PopinCloseButton";
 import { ProductionTrackSettingsPopin } from "./ProductionTrackSettingsPopin";
@@ -23,6 +23,7 @@ type Props = {
   tempoBpm?: number | null;
   onOpenMidiInstrument?: () => void;
   playbackStem?: PlaybackStem;
+  trackActions?: ReactNode;
 };
 
 /**
@@ -39,6 +40,7 @@ export function ProductionTrackTools({
   tempoBpm,
   onOpenMidiInstrument,
   playbackStem,
+  trackActions,
 }: Props) {
   const btnRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
@@ -118,6 +120,7 @@ export function ProductionTrackTools({
           <h3 id={titleId}>{title}</h3>
           <PopinCloseButton label={t("production.track.close")} onClick={closeAll} />
         </header>
+        {trackActions && <div className="btn-row">{trackActions}</div>}
 
         <div
           className="production-track-tabs"

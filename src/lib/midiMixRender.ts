@@ -17,11 +17,11 @@ export function hasArrangementMidi(mix: MixDoc | null, score: ScoreDocument | nu
   return arrangementMidiVoices(mix, score).length > 0;
 }
 
-export function planarPcm(bytes: number[], trackId: string, sampleRate: number): DecodedStem {
-  if (!bytes.length || bytes.length % 8 !== 0) throw new Error("Audio MIDI stéréo invalide.");
-  const data = Uint8Array.from(bytes);
-  const view = new DataView(data.buffer);
-  const left = new Float32Array(data.length / 8);
+export function planarPcm(bytes: ArrayBuffer | Uint8Array | number[], trackId: string, sampleRate: number): DecodedStem {
+  const data = bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : Array.isArray(bytes) ? Uint8Array.from(bytes) : bytes;
+  if (!data.byteLength || data.byteLength % 8 !== 0) throw new Error("Audio MIDI stéréo invalide.");
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const left = new Float32Array(data.byteLength / 8);
   const right = new Float32Array(left.length);
   for (let frame = 0; frame < left.length; frame += 1) {
     left[frame] = view.getFloat32(frame * 8, true);
@@ -34,27 +34,39 @@ export function planarPcm(bytes: number[], trackId: string, sampleRate: number):
 export async function renderMidiMixStems(mix: MixDoc, score: ScoreDocument | null): Promise<DecodedStem[]> {
   if (!score) return [];
   const sampleRate = mix.sampleRate || 48_000;
-  const result: DecodedStem[] = [];
-  for (const voice of arrangementMidiVoices(mix, score)) {
-    const notes = voice.notes.map(note => ({
-      startFrame: Math.max(0, Math.round(scoreTicksToSeconds(score, note.startTick) * sampleRate)),
-      endFrame: Math.max(1, Math.round(scoreTicksToSeconds(score, note.startTick + note.durationTick) * sampleRate)),
-      pitch: note.pitch, velocity: note.velocity,
-    }));
-    const frames = notes.reduce((end, note) => Math.max(end, note.endFrame), 0) + Math.ceil(sampleRate * 0.2);
+  const jobs = arrangementMidiVoices(mix, score).map(voice => {
+    const toFrame = (tick: number) => Math.round(scoreTicksToSeconds(score, tick) * sampleRate);
+    const notes = voice.notes.map(note => {
+      const startFrame = toFrame(note.startTick);
+      return {
+        startFrame, endFrame: Math.max(startFrame + 1, toFrame(note.startTick + note.durationTick)),
+        pitch: note.pitch, velocity: note.velocity, channel: note.channel,
+      };
+    });
+    const controllers = voice.vst3Instrument ? (voice.midiControllers ?? []).map(event => ({
+      frame: toFrame(event.tick), kind: event.kind, channel: event.channel, value: event.value,
+    })) : [];
+    const end = notes.reduce((frame, note) => Math.max(frame, note.endFrame), 0);
+    const frames = controllers.reduce((frame, event) => Math.max(frame, event.frame + 1), end)
+      + Math.ceil(sampleRate * 0.2);
     if (!Number.isSafeInteger(frames) || frames <= 0 || frames * 8 > 512 * 1024 * 1024) {
       throw new Error("La piste MIDI est trop longue pour ce rendu.");
     }
+    return { voice, notes, frames, controllers };
+  });
+  const render = async ({ voice, notes, frames, controllers }: typeof jobs[number]) => {
     if (voice.vst3Instrument) {
       const instrument = voice.vst3Instrument;
       const pcm = await api.vst3RenderMidiPcm({
         pluginPath: instrument.pluginPath, parameters: instrument.parameters,
         pluginStateB64: instrument.stateB64, sampleRate, renderFrames: frames, midiNotes: notes,
+        midiControllers: controllers,
       });
-      result.push(planarPcm(pcm, voice.id, sampleRate));
-    } else {
-      const context = new OfflineAudioContext(2, frames, sampleRate);
-      const synth = new SoftSynth({ context, latencySec: 0 });
+      return planarPcm(pcm, voice.id, sampleRate);
+    }
+    const context = new OfflineAudioContext(2, frames, sampleRate);
+    const synth = new SoftSynth({ context, latencySec: 0 });
+    try {
       const program = voice.instrumentProgram ?? "piano";
       if (!INSTRUMENT_PROGRAMS.includes(program as InstrumentProgram)) throw new Error("Instrument MIDI non pris en charge.");
       synth.setProgram(program as InstrumentProgram);
@@ -63,9 +75,28 @@ export async function renderMidiMixStems(mix: MixDoc, score: ScoreDocument | nul
         synth.noteOff(note.pitch, note.endFrame / sampleRate);
       }
       const buffer = await context.startRendering();
-      result.push({trackId: voice.id, left: new Float32Array(buffer.getChannelData(0)), right: new Float32Array(buffer.getChannelData(1)), sampleRate});
+      return { trackId: voice.id, left: new Float32Array(buffer.getChannelData(0)),
+        right: new Float32Array(buffer.getChannelData(1)), sampleRate };
+    } finally {
       await synth.dispose();
     }
+  };
+  const result: DecodedStem[] = [];
+  for (let index = 0; index < jobs.length;) {
+    let end = index + 1;
+    let bytes = jobs[index].frames * 8;
+    // Keep parallel worker memory bounded. Large renders still run individually.
+    while (jobs[index].voice.vst3Instrument && end < jobs.length && end - index < 4 &&
+      jobs[end].voice.vst3Instrument && bytes + jobs[end].frames * 8 <= 64 * 1024 * 1024) {
+      bytes += jobs[end].frames * 8;
+      end += 1;
+    }
+    const batch = await Promise.allSettled(jobs.slice(index, end).map(render));
+    for (const stem of batch) {
+      if (stem.status === "rejected") throw stem.reason;
+      result.push(stem.value);
+    }
+    index = end;
   }
   return result;
 }

@@ -11,6 +11,28 @@ import {
 } from "../src/index.js";
 
 describe("MIDI export round-trip", () => {
+  it("conserve les contrôleurs, les canaux et les positions à travers un changement de tempo", () => {
+    const seed = buildMinimalMidi({ ppq: 960, tempoBpm: 120, notes: [
+      { startTick: 0, durationTick: 480, pitch: 60 },
+    ] });
+    const { document } = importMidiToScoreDocument(seed);
+    assert.equal(document.voices[0].midiControllers, undefined);
+    document.tempoMap.push({ tick: 960, quarterBpm: 85 });
+    document.voices[0].notes[0].channel = 3;
+    document.voices[0].midiControllers = [
+      { id: "mod", kind: "modulation", channel: 3, tick: 0, value: 57 },
+      { id: "pedal-on", kind: "sustain", channel: 3, tick: 230, value: 127 },
+      { id: "bend", kind: "pitchBend", channel: 3, tick: 1441, value: 11311 },
+      { id: "pedal-off", kind: "sustain", channel: 3, tick: 1920, value: 0 },
+    ];
+    const { document: again } = importMidiToScoreDocument(exportScoreDocumentToMidi(document));
+    const voice = again.voices.find(voice => voice.notes.length > 0)!;
+    const withoutIds = (events: typeof voice.midiControllers) => events?.map(({ id: _id, ...event }) => event);
+    assert.equal(voice.notes[0].channel, 3);
+    assert.deepEqual(withoutIds(voice.midiControllers), withoutIds(document.voices[0].midiControllers));
+    assert.deepEqual(again.tempoMap, document.tempoMap);
+  });
+
   it("exporte puis réimporte notes, tempo et vélocité", () => {
     const midi = buildMinimalMidi({
       ppq: 960,

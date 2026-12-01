@@ -449,6 +449,7 @@ fn render_vst3_midi_wav(
         crate::pins::SAMPLE_RATE,
         render_frames,
         midi_notes,
+        Vec::new(),
     )?;
     crate::mix::write_interleaved_f32_wav(
         &pcm,

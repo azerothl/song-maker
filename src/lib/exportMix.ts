@@ -11,6 +11,7 @@ import {
   bakeMixPcm,
   decodeMixStems,
   float32ToLeBytes,
+  float32ToLeBuffer,
   shouldUseProductionExport,
   type DecodedStem,
 } from "./mixBridge";
@@ -81,7 +82,7 @@ export async function exportProjectAudio(
       : null;
     return api.exportPcmAudio(projectId, {
       format,
-      pcmLe: vst3Processed?.pcmLe ?? float32ToLeBytes(baked.pcm),
+      pcmLe: vst3Processed?.pcmLe ?? float32ToLeBuffer(baked.pcm),
       sampleRate: renderSampleRate,
       channels: 2,
       peakTrimDb: baked.peakTrimDb + (vst3Processed?.peakTrimDb ?? 0),
@@ -262,7 +263,7 @@ export async function exportAlignedStems(
   for (const stem of baked.stems) {
     const path = await api.exportPcmAudio(projectId, {
       format: opts.format,
-      pcmLe: float32ToLeBytes(stem.pcm),
+      pcmLe: float32ToLeBuffer(stem.pcm),
       sampleRate: baked.sampleRate,
       channels: 2,
       peakTrimDb: stem.peakTrimDb,
@@ -287,7 +288,7 @@ export async function exportAlignedStems(
         : null;
     const path = await api.exportPcmAudio(projectId, {
       format: opts.format,
-      pcmLe: vst3Master?.pcmLe ?? float32ToLeBytes(baked.master.pcm),
+      pcmLe: vst3Master?.pcmLe ?? float32ToLeBuffer(baked.master.pcm),
       sampleRate: baked.sampleRate,
       channels: 2,
       peakTrimDb:

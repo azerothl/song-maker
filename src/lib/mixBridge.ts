@@ -96,9 +96,12 @@ export function bakeMixPcm(
   });
 }
 
+export function float32ToLeBuffer(pcm: Float32Array): Uint8Array {
+  return new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+}
+
 export function float32ToLeBytes(pcm: Float32Array): number[] {
-  const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
-  return Array.from(bytes);
+  return Array.from(float32ToLeBuffer(pcm));
 }
 
 export function shouldUseProductionExport(): boolean {

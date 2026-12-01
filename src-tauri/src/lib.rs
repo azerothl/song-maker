@@ -153,6 +153,8 @@ pub fn run() {
             native_vst3_realtime::vst3_realtime_seek,
             native_vst3_realtime::vst3_realtime_stop,
             native_vst3_realtime::vst3_realtime_status,
+            native_vst3_realtime::vst3_realtime_diagnostics,
+            native_vst3_realtime::vst3_realtime_preview_note,
             native_vst3_realtime::vst3_monitor_configure,
             native_vst3_realtime::vst3_monitor_stop,
             native_vst3_realtime::vst3_monitor_status,

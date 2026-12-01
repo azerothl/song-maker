@@ -65,6 +65,17 @@ pub struct RealtimeMidiNote {
     pub end_seconds: f64,
     pub pitch: u8,
     pub velocity: u8,
+    #[serde(default)]
+    pub channel: u8,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RealtimeMidiController {
+    pub seconds: f64,
+    pub kind: crate::vst3_host::MidiControllerKind,
+    pub channel: u8,
+    pub value: u16,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -109,6 +120,8 @@ pub struct RealtimeTrack {
     pub instrument: Option<RealtimeInstrument>,
     #[serde(default)]
     pub notes: Vec<RealtimeMidiNote>,
+    #[serde(default)]
+    pub controllers: Vec<RealtimeMidiController>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -166,6 +179,21 @@ pub struct RealtimePlaybackStatus {
     pub render_error: bool,
     pub current_seconds: f64,
     pub playing: bool,
+    pub diagnostics: Option<RealtimeDiagnostics>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RealtimeDiagnostics {
+    callback_frames: u64,
+    block_frames: u64,
+    measured_blocks: u64,
+    average_load_permille: u64,
+    peak_load_permille: u64,
+    over_budget_blocks: u64,
+    graph_errors: u64,
+    driver_errors: u64,
+    track_peak_micros: Vec<(String, u64)>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -196,6 +224,14 @@ enum WorkerCommand {
     Seek(f64),
     Stop,
     Status(mpsc::SyncSender<Option<RealtimePlaybackStatus>>),
+    Diagnostics(bool, bool),
+    Preview(
+        String,
+        Option<String>,
+        Option<u8>,
+        u8,
+        mpsc::SyncSender<bool>,
+    ),
     ConfigureMonitor(
         RealtimeMonitorConfig,
         mpsc::SyncSender<Result<RealtimeMonitorStatus, String>>,
@@ -233,6 +269,8 @@ fn worker_loop(receiver: mpsc::Receiver<WorkerCommand>) {
     let mut runtime: Option<WindowsRuntime> = None;
     #[cfg(windows)]
     let mut monitor_runtime: Option<WindowsMonitorRuntime> = None;
+    #[cfg(windows)]
+    let mut diagnostics_enabled = false;
 
     while let Ok(command) = receiver.recv() {
         match command {
@@ -247,6 +285,7 @@ fn worker_loop(receiver: mpsc::Receiver<WorkerCommand>) {
                     }
                     match WindowsRuntime::create(config) {
                         Ok(next) => {
+                            next.set_diagnostics(diagnostics_enabled, false);
                             let status = next.status.clone();
                             runtime = Some(next);
                             let _ = reply.send(Ok(status));
@@ -279,6 +318,7 @@ fn worker_loop(receiver: mpsc::Receiver<WorkerCommand>) {
             {
                 #[cfg(windows)]
                 if let Some(active) = runtime.as_ref() {
+                    active.clear_previews();
                     active
                         .transport
                         .playing
@@ -300,27 +340,32 @@ fn worker_loop(receiver: mpsc::Receiver<WorkerCommand>) {
             }
             WorkerCommand::Status(reply) => {
                 #[cfg(windows)]
-                let status = runtime.as_ref().map(|active| {
-                    let mut status = active.status.clone();
-                    status.render_error = active
-                        .transport
-                        .render_error
-                        .load(std::sync::atomic::Ordering::Acquire);
-                    status.current_seconds = active
-                        .transport
-                        .position_frames
-                        .load(std::sync::atomic::Ordering::Acquire)
-                        as f64
-                        / f64::from(active.transport.sample_rate);
-                    status.playing = active
-                        .transport
-                        .playing
-                        .load(std::sync::atomic::Ordering::Acquire);
-                    status
-                });
+                let status = runtime.as_ref().map(WindowsRuntime::snapshot);
                 #[cfg(not(windows))]
                 let status: Option<RealtimePlaybackStatus> = None;
                 let _ = reply.send(status);
+            }
+            WorkerCommand::Diagnostics(enabled, reset) => {
+                #[cfg(windows)]
+                {
+                    diagnostics_enabled = enabled;
+                    if let Some(active) = &runtime {
+                        active.set_diagnostics(enabled, reset);
+                    }
+                }
+                let _ = (enabled, reset);
+            }
+            WorkerCommand::Preview(track, plugin, pitch, velocity, reply) => {
+                #[cfg(windows)]
+                let accepted = runtime.as_ref().is_some_and(|active| {
+                    active.preview_note(&track, plugin.as_deref(), pitch, velocity)
+                });
+                #[cfg(not(windows))]
+                let accepted = {
+                    let _ = (track, plugin, pitch, velocity);
+                    false
+                };
+                let _ = reply.send(accepted);
             }
             WorkerCommand::ConfigureMonitor(config, reply) => {
                 #[cfg(windows)]
@@ -436,6 +481,50 @@ pub fn vst3_realtime_status(
 }
 
 #[tauri::command]
+pub fn vst3_realtime_diagnostics(
+    state: tauri::State<'_, NativeVst3RealtimeState>,
+    enabled: bool,
+    reset: bool,
+) -> Result<(), String> {
+    state
+        .sender()?
+        .send(WorkerCommand::Diagnostics(enabled, reset))
+        .map_err(|_| "Moteur VST3 indisponible.".into())
+}
+
+#[tauri::command]
+pub async fn vst3_realtime_preview_note(
+    state: tauri::State<'_, NativeVst3RealtimeState>,
+    track_id: String,
+    plugin_path: Option<String>,
+    pitch: Option<u8>,
+    velocity: Option<u8>,
+) -> Result<bool, String> {
+    let velocity = velocity.unwrap_or(95);
+    if pitch.is_some_and(|pitch| pitch > 127) || velocity == 0 || velocity > 127 {
+        return Err("Note de préécoute MIDI invalide.".into());
+    }
+    let sender = state.sender()?;
+    let (reply, result) = mpsc::sync_channel(1);
+    sender
+        .send(WorkerCommand::Preview(
+            track_id,
+            plugin_path,
+            pitch,
+            velocity,
+            reply,
+        ))
+        .map_err(|_| "Moteur VST3 indisponible.".to_string())?;
+    tokio::task::spawn_blocking(move || {
+        result
+            .recv()
+            .map_err(|_| "Moteur VST3 indisponible.".to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub async fn vst3_monitor_configure(
     state: tauri::State<'_, NativeVst3RealtimeState>,
     config: RealtimeMonitorConfig,
@@ -479,6 +568,7 @@ pub fn vst3_monitor_status(
 #[cfg(windows)]
 mod windows_engine {
     use super::*;
+    use crate::vst3_host::{MidiControllerKind, Vst3MidiControllerFrame};
     use base64::Engine as _;
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::{FromSample, Sample, SampleFormat, StreamConfig};
@@ -496,6 +586,8 @@ mod windows_engine {
         pub(super) transport: std::sync::Arc<Transport>,
         config: RealtimePlaybackConfig,
         controls: std::sync::Arc<LiveMixControls>,
+        track_metrics: Vec<(String, std::sync::Arc<AtomicU64>)>,
+        previews: std::collections::HashMap<String, (String, std::sync::Arc<AtomicU64>)>,
         _stream: cpal::Stream,
     }
 
@@ -506,6 +598,65 @@ mod windows_engine {
         pub(super) sample_rate: u32,
         pub(super) duration_frames: u64,
         pub(super) render_error: AtomicBool,
+        metrics: Metrics,
+    }
+
+    #[derive(Default)]
+    struct Metrics {
+        enabled: AtomicBool,
+        reset: AtomicBool,
+        callback_frames: AtomicU64,
+        block_frames: AtomicU64,
+        blocks: AtomicU64,
+        load_total: AtomicU64,
+        load_peak: AtomicU64,
+        over_budget: AtomicU64,
+        graph_errors: AtomicU64,
+        driver_errors: AtomicU64,
+    }
+
+    impl Metrics {
+        fn record_block(&self, frames: usize, rate: u32, elapsed: std::time::Duration) {
+            let budget_nanos = frames as u64 * 1_000_000_000 / u64::from(rate);
+            let load = (elapsed.as_nanos() as u64).saturating_mul(1000) / budget_nanos.max(1);
+            self.block_frames.store(frames as u64, Ordering::Relaxed);
+            self.load_total.fetch_add(load, Ordering::Relaxed);
+            self.load_peak.fetch_max(load, Ordering::Relaxed);
+            self.blocks.fetch_add(1, Ordering::Relaxed);
+            if elapsed.as_nanos() > u128::from(budget_nanos) {
+                self.over_budget.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        fn clear(&self) {
+            for counter in [
+                &self.block_frames,
+                &self.blocks,
+                &self.load_total,
+                &self.load_peak,
+                &self.over_budget,
+                &self.graph_errors,
+                &self.driver_errors,
+            ] {
+                counter.store(0, Ordering::Relaxed);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn diagnostics_counts_over_budget_blocks_and_resets() {
+        let metrics = Metrics::default();
+        let rate = 48_000;
+        metrics.record_block(480, rate, std::time::Duration::from_millis(4));
+        metrics.record_block(480, rate, std::time::Duration::from_millis(14));
+        assert_eq!(metrics.load_total.load(Ordering::Relaxed), 1800);
+        assert_eq!(metrics.load_peak.load(Ordering::Relaxed), 1400);
+        assert_eq!(metrics.over_budget.load(Ordering::Relaxed), 1);
+        assert_eq!(metrics.blocks.load(Ordering::Relaxed), 2);
+        metrics.clear();
+        assert_eq!(metrics.blocks.load(Ordering::Relaxed), 0);
+        assert_eq!(metrics.over_budget.load(Ordering::Relaxed), 0);
     }
 
     impl Transport {
@@ -609,6 +760,11 @@ mod windows_engine {
         buffers: AudioBuffers,
         parameters: std::sync::Arc<Vec<ParameterSlot>>,
         applied_parameters: Vec<u64>,
+        latency_frames: u64,
+        preview_token: u64,
+        preview_note: Option<u8>,
+        preview_remaining: usize,
+        preview_tail: usize,
     }
 
     impl Processor {
@@ -623,6 +779,11 @@ mod windows_engine {
             runner
                 .start()
                 .map_err(|error| format!("Impossible de démarrer le plugin VST3 : {error}"))?;
+            let latency_frames = if input_channels > 0 {
+                u64::from(runner.plugin().latency_samples())
+            } else {
+                0
+            };
             Ok(Self {
                 runner: Some(runner),
                 control: Some(control),
@@ -642,25 +803,34 @@ mod windows_engine {
                         .collect(),
                 ),
                 applied_parameters: parameters.values().map(|value| value.to_bits()).collect(),
+                latency_frames,
+                preview_token: 0,
+                preview_note: None,
+                preview_remaining: 0,
+                preview_tail: 0,
             })
         }
 
-        fn apply_parameter_updates(&mut self) {
+        fn apply_parameter_updates(&mut self) -> bool {
             let Some(control) = self.control.as_mut() else {
-                return;
+                return false;
             };
+            let mut changed = false;
             for (index, slot) in self.parameters.iter().enumerate() {
                 let value = slot.value_bits.load(Ordering::Acquire);
                 if self.applied_parameters[index] == value {
                     continue;
                 }
-                let _ = control.set_parameter(slot.id, f64::from_bits(value));
-                self.applied_parameters[index] = value;
+                if control.set_parameter(slot.id, f64::from_bits(value)) {
+                    self.applied_parameters[index] = value;
+                    changed = true;
+                }
             }
+            changed
         }
 
         fn apply(&mut self, audio: &mut [[f32; 2]], frames: usize) -> bool {
-            self.apply_parameter_updates();
+            let parameters_changed = self.apply_parameter_updates();
             let buffers = &mut self.buffers;
             if !buffers.inputs.is_empty() {
                 for (frame, sample) in audio.iter().take(frames).enumerate() {
@@ -683,6 +853,9 @@ mod windows_engine {
                 eprintln!("VST3 realtime effect processing failed: {error}");
                 return false;
             }
+            if parameters_changed {
+                self.latency_frames = u64::from(runner.plugin().latency_samples());
+            }
             for (frame, sample) in audio.iter_mut().take(frames).enumerate() {
                 sample[0] = buffers.outputs[0][frame];
                 sample[1] = buffers
@@ -693,24 +866,103 @@ mod windows_engine {
             true
         }
 
-        fn send_midi(&mut self, offset: usize, on: bool, pitch: u8, velocity: u8) -> bool {
+        fn send_event(&mut self, offset: usize, event: MidiEvent) -> bool {
             let Some(control) = self.control.as_mut() else {
+                return false;
+            };
+            control.send_midi_at(event, offset as i32)
+        }
+
+        fn send_note(
+            &mut self,
+            offset: usize,
+            on: bool,
+            channel: u8,
+            pitch: u8,
+            velocity: u8,
+        ) -> bool {
+            let Some(channel) = MidiChannel::from_index(channel) else {
                 return false;
             };
             let event = if on {
                 MidiEvent::NoteOn {
-                    channel: MidiChannel::Ch1,
+                    channel,
                     note: pitch,
                     velocity,
                 }
             } else {
                 MidiEvent::NoteOff {
-                    channel: MidiChannel::Ch1,
+                    channel,
                     note: pitch,
                     velocity: 0,
                 }
             };
-            control.send_midi_at(event, offset as i32)
+            self.send_event(offset, event)
+        }
+
+        fn send_controller(&mut self, offset: usize, event: &Vst3MidiControllerFrame) -> bool {
+            let Some(channel) = MidiChannel::from_index(event.channel) else {
+                return false;
+            };
+            self.send_event(offset, event.kind.event(channel, event.value))
+        }
+
+        fn release_preview(&mut self, offset: usize) -> bool {
+            self.preview_remaining = 0;
+            self.preview_note
+                .take()
+                .is_none_or(|pitch| self.send_note(offset, false, 0, pitch, 0))
+        }
+
+        fn schedule_preview(
+            &mut self,
+            command: u64,
+            sample_rate: u32,
+            frames: usize,
+            occupied: &[bool; 128],
+            scheduled: &[MidiEventFrame],
+            end: u64,
+        ) -> bool {
+            if command != self.preview_token {
+                self.preview_token = command;
+                if !self.release_preview(0) {
+                    return false;
+                }
+                let pitch = (command & 127) as u8;
+                let velocity = ((command >> 8) & 127) as u8;
+                if velocity == 0 {
+                    self.preview_tail = 0;
+                } else if !occupied[usize::from(pitch)]
+                    && !scheduled
+                        .iter()
+                        .take_while(|event| event.frame < end)
+                        .any(|event| event.channel == 0 && event.pitch == pitch)
+                {
+                    if !self.send_note(0, true, 0, pitch, velocity) {
+                        return false;
+                    }
+                    self.preview_note = Some(pitch);
+                    self.preview_remaining = sample_rate as usize * 180 / 1000;
+                    self.preview_tail = self.preview_remaining + sample_rate as usize * 120 / 1000;
+                }
+            }
+            if self.preview_note.is_some_and(|pitch| {
+                scheduled
+                    .iter()
+                    .take_while(|event| event.frame < end)
+                    .any(|event| event.channel == 0 && event.pitch == pitch)
+            }) && !self.release_preview(0)
+            {
+                return false;
+            }
+            if self.preview_note.is_some()
+                && self.preview_remaining < frames
+                && !self.release_preview(self.preview_remaining)
+            {
+                return false;
+            }
+            self.preview_remaining = self.preview_remaining.saturating_sub(frames);
+            true
         }
 
         fn render_instrument(&mut self, frames: usize) -> bool {
@@ -748,6 +1000,7 @@ mod windows_engine {
         on: bool,
         pitch: u8,
         velocity: u8,
+        channel: u8,
     }
 
     struct TrackRuntime {
@@ -760,7 +1013,10 @@ mod windows_engine {
         effects: Vec<Processor>,
         notes: Vec<RealtimeMidiNote>,
         midi_events: Vec<MidiEventFrame>,
-        active_notes: [bool; 128],
+        controllers: Vec<Vst3MidiControllerFrame>,
+        controller_lanes: Vec<Vec<usize>>,
+        controller_cursor: usize,
+        vst_notes: [[bool; 128]; 16],
         active_velocity: [u8; 128],
         active_start_frames: [u64; 128],
         active_end_frames: [u64; 128],
@@ -768,9 +1024,131 @@ mod windows_engine {
         midi_phases: [f64; 128],
         event_cursor: usize,
         last_seek_generation: u64,
+        latency_frames: u64,
+        aligned_generation: u64,
+        peak_micros: std::sync::Arc<AtomicU64>,
+        preview: std::sync::Arc<AtomicU64>,
     }
 
     impl TrackRuntime {
+        fn render_idle_preview(
+            &mut self,
+            frames: usize,
+            sample_rate: u32,
+            out: &mut [[f32; 2]],
+        ) -> bool {
+            out[..frames].fill([0.0, 0.0]);
+            let Some(instrument) = self.instrument.as_mut() else {
+                return true;
+            };
+            let command = self.preview.load(Ordering::Relaxed);
+            let changed = command != instrument.preview_token;
+            if !changed && instrument.preview_tail == 0 && instrument.preview_note.is_none() {
+                return true;
+            }
+            if !instrument.schedule_preview(command, sample_rate, frames, &[false; 128], &[], 0)
+                || !instrument.render_instrument(frames)
+            {
+                return false;
+            }
+            let gain = 0.5;
+            if instrument.preview_tail > 0 {
+                for (i, sample) in out.iter_mut().take(frames).enumerate() {
+                    sample[0] = instrument.buffers.outputs[0][i] * gain;
+                    sample[1] = instrument
+                        .buffers
+                        .outputs
+                        .get(1)
+                        .map_or(sample[0], |channel| channel[i] * gain);
+                }
+                instrument.preview_tail = instrument.preview_tail.saturating_sub(frames);
+            }
+            true
+        }
+
+        fn release_midi(&mut self) -> bool {
+            let Some(instrument) = self.instrument.as_mut() else {
+                return true;
+            };
+            let mut ok = true;
+            for lane in &self.controller_lanes {
+                if let Some(first) = lane.first() {
+                    let event = &self.controllers[*first];
+                    let reset = if event.kind == MidiControllerKind::PitchBend {
+                        8192
+                    } else {
+                        0
+                    };
+                    ok &= instrument.send_controller(
+                        0,
+                        &Vst3MidiControllerFrame {
+                            value: reset,
+                            ..*event
+                        },
+                    );
+                }
+            }
+            for (channel, notes) in self.vst_notes.iter_mut().enumerate() {
+                for (pitch, active) in notes.iter_mut().enumerate() {
+                    if *active {
+                        ok &= instrument.send_note(0, false, channel as u8, pitch as u8, 0);
+                        *active = false;
+                    }
+                }
+            }
+            ok
+        }
+
+        fn render_aligned(
+            &mut self,
+            start: u64,
+            frames: usize,
+            sample_rate: u32,
+            seek_generation: u64,
+            any_solo: bool,
+            out: &mut [[f32; 2]],
+        ) -> bool {
+            let latency_frames = self
+                .effects
+                .iter()
+                .map(|effect| effect.latency_frames)
+                .sum::<u64>();
+            if latency_frames > u64::from(sample_rate) * 2 {
+                return false;
+            }
+            if self.aligned_generation != seek_generation || self.latency_frames != latency_frames {
+                if self.latency_frames != latency_frames {
+                    self.latency_frames = latency_frames;
+                    self.last_seek_generation = u64::MAX;
+                }
+                let mut dropped = 0;
+                while dropped < self.latency_frames {
+                    let count =
+                        (self.latency_frames - dropped).min(REALTIME_BLOCK_SIZE as u64) as usize;
+                    if !self.render(
+                        start + dropped,
+                        count,
+                        sample_rate,
+                        seek_generation,
+                        any_solo,
+                        out,
+                    ) {
+                        return false;
+                    }
+                    dropped += count as u64;
+                }
+                self.aligned_generation = seek_generation;
+            }
+            self.render(
+                start + self.latency_frames,
+                frames,
+                sample_rate,
+                seek_generation,
+                any_solo,
+                out,
+            )
+        }
+
         fn render(
             &mut self,
             start: u64,
@@ -783,18 +1161,25 @@ mod windows_engine {
             out[..frames].fill([0.0, 0.0]);
             let solo_gate = self.controls.solo.load(Ordering::Acquire);
             let muted = self.controls.mute.load(Ordering::Acquire) || (any_solo && !solo_gate);
-            if muted {
-                return true;
-            }
             if self.is_midi {
+                if self.last_seek_generation != seek_generation && !self.release_midi() {
+                    return false;
+                }
                 if let Some(instrument) = self.instrument.as_mut() {
                     if self.last_seek_generation != seek_generation {
-                        for pitch in 0..128 {
-                            if self.active_notes[pitch] {
-                                let _ = instrument.send_midi(0, false, pitch as u8, 0);
-                                self.active_notes[pitch] = false;
+                        for lane in &self.controller_lanes {
+                            let before = lane
+                                .partition_point(|index| self.controllers[*index].frame < start);
+                            if before > 0
+                                && !instrument
+                                    .send_controller(0, &self.controllers[lane[before - 1]])
+                            {
+                                return false;
                             }
                         }
+                        self.controller_cursor = self
+                            .controllers
+                            .partition_point(|event| event.frame < start);
                         self.event_cursor = self
                             .midi_events
                             .partition_point(|event| event.frame < start);
@@ -802,27 +1187,63 @@ mod windows_engine {
                             let on = (note.start_seconds.max(0.0) * f64::from(sample_rate)) as u64;
                             let off = (note.end_seconds.max(0.0) * f64::from(sample_rate)) as u64;
                             if on < start && off > start {
-                                let _ = instrument.send_midi(0, true, note.pitch, note.velocity);
-                                self.active_notes[usize::from(note.pitch)] = true;
+                                if !instrument.send_note(
+                                    0,
+                                    true,
+                                    note.channel,
+                                    note.pitch,
+                                    note.velocity,
+                                ) {
+                                    return false;
+                                }
+                                self.vst_notes[usize::from(note.channel)]
+                                    [usize::from(note.pitch)] = true;
                             }
                         }
                         self.last_seek_generation = seek_generation;
                     }
                     let end = start.saturating_add(frames as u64);
-                    while let Some(event) = self.midi_events.get(self.event_cursor) {
+                    if !instrument.schedule_preview(
+                        self.preview.load(Ordering::Relaxed),
+                        sample_rate,
+                        frames,
+                        &self.vst_notes[0],
+                        &self.midi_events[self.event_cursor..],
+                        end,
+                    ) {
+                        return false;
+                    }
+                    instrument.preview_tail = instrument.preview_tail.saturating_sub(frames);
+                    loop {
+                        let note = self.midi_events.get(self.event_cursor);
+                        let controller = self.controllers.get(self.controller_cursor);
+                        if let Some(event) = controller.filter(|event| {
+                            event.frame < end && note.is_none_or(|note| event.frame <= note.frame)
+                        }) {
+                            if !instrument
+                                .send_controller(event.frame.saturating_sub(start) as usize, event)
+                            {
+                                return false;
+                            }
+                            self.controller_cursor += 1;
+                            continue;
+                        }
+                        let Some(event) = note else { break };
                         if event.frame >= end {
                             break;
                         }
                         if event.frame >= start {
-                            if !instrument.send_midi(
+                            if !instrument.send_note(
                                 (event.frame - start) as usize,
                                 event.on,
+                                event.channel,
                                 event.pitch,
                                 event.velocity,
                             ) {
                                 return false;
                             }
-                            self.active_notes[usize::from(event.pitch)] = event.on;
+                            self.vst_notes[usize::from(event.channel)][usize::from(event.pitch)] =
+                                event.on;
                         }
                         self.event_cursor += 1;
                     }
@@ -868,15 +1289,16 @@ mod windows_engine {
                 }
             }
 
-            if self.is_midi {
-                // The native MIDI instrument is the track's source. Its insert chain starts here.
-            }
             for effect in &mut self.effects {
                 if !effect.apply(out, frames) {
                     return false;
                 }
             }
-            let gain = f32::from_bits(self.controls.gain_bits.load(Ordering::Acquire));
+            let gain = if muted {
+                0.0
+            } else {
+                f32::from_bits(self.controls.gain_bits.load(Ordering::Acquire))
+            };
             let pan = f32::from_bits(self.controls.pan_bits.load(Ordering::Acquire));
             let (pan_l, pan_r) = equal_power_pan(pan);
             for frame in &mut out[..frames] {
@@ -967,15 +1389,71 @@ mod windows_engine {
         transport: std::sync::Arc<Transport>,
         scratch: [[f32; 2]; REALTIME_BLOCK_SIZE],
         track_scratch: [[f32; 2]; REALTIME_BLOCK_SIZE],
+        was_playing: bool,
     }
 
     impl AudioGraph {
         fn render(&mut self, output: &mut [f32], channels: usize) {
             output.fill(0.0);
             let frames = output.len() / channels.max(1);
+            let metrics = &self.transport.metrics;
+            if metrics.reset.swap(false, Ordering::AcqRel) {
+                metrics.clear();
+                for track in &self.tracks {
+                    track.peak_micros.store(0, Ordering::Relaxed);
+                }
+            }
+            let measured = metrics.enabled.load(Ordering::Relaxed);
+            if measured {
+                metrics
+                    .callback_frames
+                    .store(frames as u64, Ordering::Relaxed);
+            }
             if channels == 0 || !self.transport.playing.load(Ordering::Acquire) {
+                if self.was_playing {
+                    for track in &mut self.tracks {
+                        let released = track.release_midi();
+                        let flushed = track.instrument.as_mut().is_none_or(|instrument| {
+                            instrument.preview_tail = 0;
+                            instrument.release_preview(0) && instrument.render_instrument(1)
+                        });
+                        if !released || !flushed {
+                            metrics.graph_errors.fetch_add(1, Ordering::Relaxed);
+                            self.transport.render_error.store(true, Ordering::Release);
+                        }
+                    }
+                    self.was_playing = false;
+                }
+                if channels > 0 {
+                    for output in output.chunks_mut(REALTIME_BLOCK_SIZE * channels) {
+                        let count = output.len() / channels;
+                        for track in &mut self.tracks {
+                            if !track.render_idle_preview(
+                                count,
+                                self.transport.sample_rate,
+                                &mut self.track_scratch,
+                            ) {
+                                metrics.graph_errors.fetch_add(1, Ordering::Relaxed);
+                                self.transport.render_error.store(true, Ordering::Release);
+                                continue;
+                            }
+                            for (i, sample) in self.track_scratch[..count].iter().enumerate() {
+                                let frame = &mut output[i * channels..(i + 1) * channels];
+                                frame[0] += if channels == 1 {
+                                    (sample[0] + sample[1]) * 0.5
+                                } else {
+                                    sample[0]
+                                };
+                                if channels > 1 {
+                                    frame[1] += sample[1];
+                                }
+                            }
+                        }
+                    }
+                }
                 return;
             }
+            self.was_playing = true;
             let mut processed = 0usize;
             while processed < frames {
                 let count = (frames - processed).min(REALTIME_BLOCK_SIZE);
@@ -992,15 +1470,23 @@ mod windows_engine {
                 self.scratch[..count].fill([0.0, 0.0]);
                 let seek_generation = self.transport.seek_generation.load(Ordering::Acquire);
                 let mut any_failed = false;
+                let block_start = measured.then(std::time::Instant::now);
                 for track in &mut self.tracks {
-                    if !track.render(
+                    let track_start = measured.then(std::time::Instant::now);
+                    let ok = track.render_aligned(
                         start,
                         count,
                         self.transport.sample_rate,
                         seek_generation,
                         self.controls.any_solo.load(Ordering::Acquire),
                         &mut self.track_scratch,
-                    ) {
+                    );
+                    if let Some(track_start) = track_start {
+                        track
+                            .peak_micros
+                            .fetch_max(track_start.elapsed().as_micros() as u64, Ordering::Relaxed);
+                    }
+                    if !ok {
                         any_failed = true;
                         continue;
                     }
@@ -1010,6 +1496,7 @@ mod windows_engine {
                     }
                 }
                 if any_failed {
+                    metrics.graph_errors.fetch_add(1, Ordering::Relaxed);
                     self.transport.render_error.store(true, Ordering::Release);
                 }
                 let master_gain =
@@ -1028,6 +1515,9 @@ mod windows_engine {
                     .position_frames
                     .store(start + count as u64, Ordering::Release);
                 processed += count;
+                if let Some(block_start) = block_start {
+                    metrics.record_block(count, self.transport.sample_rate, block_start.elapsed());
+                }
             }
         }
     }
@@ -1558,6 +2048,47 @@ mod windows_engine {
     }
 
     impl WindowsRuntime {
+        pub(super) fn clear_previews(&self) {
+            for (_, request) in self.previews.values() {
+                let current = request.load(Ordering::Relaxed);
+                if current & 0xffff != 0 {
+                    request.store((current & !0xffff).wrapping_add(1 << 16), Ordering::Release);
+                }
+            }
+        }
+
+        pub(super) fn preview_note(
+            &self,
+            track: &str,
+            plugin: Option<&str>,
+            pitch: Option<u8>,
+            velocity: u8,
+        ) -> bool {
+            let Some((path, request)) = self.previews.get(track) else {
+                return false;
+            };
+            if plugin != Some(path.as_str()) {
+                return false;
+            }
+            if pitch.is_some() {
+                self.clear_previews();
+            }
+            let sequence = (request.load(Ordering::Relaxed) & !0xffff).wrapping_add(1 << 16);
+            let command = pitch.map_or(0, |pitch| u64::from(pitch) | (u64::from(velocity) << 8));
+            request.store(sequence | command, Ordering::Release);
+            true
+        }
+
+        pub(super) fn set_diagnostics(&self, enabled: bool, reset: bool) {
+            self.transport
+                .metrics
+                .enabled
+                .store(enabled, Ordering::Relaxed);
+            if reset {
+                self.transport.metrics.reset.store(true, Ordering::Release);
+            }
+        }
+
         pub(super) fn update_controls_if_same(&mut self, config: &RealtimePlaybackConfig) -> bool {
             if !same_graph_structure(&self.config, config) {
                 return false;
@@ -1573,6 +2104,26 @@ mod windows_engine {
             status.current_seconds = self.transport.position_frames.load(Ordering::Acquire) as f64
                 / f64::from(self.transport.sample_rate);
             status.playing = self.transport.playing.load(Ordering::Acquire);
+            let metrics = &self.transport.metrics;
+            status.diagnostics = metrics.enabled.load(Ordering::Relaxed).then(|| {
+                let blocks = metrics.blocks.load(Ordering::Relaxed);
+                RealtimeDiagnostics {
+                    callback_frames: metrics.callback_frames.load(Ordering::Relaxed),
+                    block_frames: metrics.block_frames.load(Ordering::Relaxed),
+                    measured_blocks: blocks,
+                    average_load_permille: metrics.load_total.load(Ordering::Relaxed)
+                        / blocks.max(1),
+                    peak_load_permille: metrics.load_peak.load(Ordering::Relaxed),
+                    over_budget_blocks: metrics.over_budget.load(Ordering::Relaxed),
+                    graph_errors: metrics.graph_errors.load(Ordering::Relaxed),
+                    driver_errors: metrics.driver_errors.load(Ordering::Relaxed),
+                    track_peak_micros: self
+                        .track_metrics
+                        .iter()
+                        .map(|(track, time)| (track.clone(), time.load(Ordering::Relaxed)))
+                        .collect(),
+                }
+            });
             status
         }
 
@@ -1615,6 +2166,8 @@ mod windows_engine {
             let mut active_midi_track_ids = Vec::new();
             let mut tracks = Vec::with_capacity(eligible.len());
             let mut track_controls = std::collections::HashMap::new();
+            let mut track_metrics = Vec::with_capacity(eligible.len());
+            let mut previews = std::collections::HashMap::new();
             let mut plugin_parameters = std::collections::HashMap::new();
             for track in eligible {
                 let track_control = std::sync::Arc::new(TrackMixControls {
@@ -1670,6 +2223,7 @@ mod windows_engine {
                             || note.end_seconds <= note.start_seconds
                             || note.pitch > 127
                             || note.velocity > 127
+                            || note.channel > 15
                         {
                             return Err(format!(
                                 "Partition MIDI invalide sur la piste {}.",
@@ -1731,13 +2285,15 @@ mod windows_engine {
                 let mut midi_events = Vec::with_capacity(track.notes.len().saturating_mul(2));
                 for note in &track.notes {
                     let start_frame = (note.start_seconds * f64::from(sample_rate)) as u64;
-                    let end_frame = (note.end_seconds * f64::from(sample_rate)) as u64;
+                    let end_frame =
+                        ((note.end_seconds * f64::from(sample_rate)) as u64).max(start_frame + 1);
                     midi_events.push(MidiEventFrame {
                         frame: start_frame,
                         end_frame,
                         on: true,
                         pitch: note.pitch,
                         velocity: note.velocity,
+                        channel: note.channel,
                     });
                     midi_events.push(MidiEventFrame {
                         frame: end_frame,
@@ -1745,9 +2301,64 @@ mod windows_engine {
                         on: false,
                         pitch: note.pitch,
                         velocity: 0,
+                        channel: note.channel,
                     });
                 }
                 midi_events.sort_by_key(|event| (event.frame, event.on));
+                if track.controllers.len() > 100_000
+                    || track.controllers.iter().any(|event| {
+                        !event.seconds.is_finite()
+                            || !(0.0..=86_400.0).contains(&event.seconds)
+                            || !event.kind.valid(event.channel, event.value)
+                    })
+                {
+                    return Err(format!(
+                        "Contrôleurs MIDI invalides sur la piste {}.",
+                        track.name
+                    ));
+                }
+                let mut controllers: Vec<_> = track
+                    .controllers
+                    .iter()
+                    .map(|event| Vst3MidiControllerFrame {
+                        frame: (event.seconds * f64::from(sample_rate)).round() as u64,
+                        channel: event.channel,
+                        kind: event.kind,
+                        value: event.value,
+                    })
+                    .collect();
+                controllers.sort_by_key(|event| event.frame);
+                let mut controller_lanes = vec![Vec::new(); 48];
+                for (index, event) in controllers.iter().enumerate() {
+                    let kind = match event.kind {
+                        MidiControllerKind::Modulation => 0,
+                        MidiControllerKind::Sustain => 1,
+                        MidiControllerKind::PitchBend => 2,
+                    };
+                    controller_lanes[usize::from(event.channel) * 3 + kind].push(index);
+                }
+                if let Some(last) = controllers.last() {
+                    duration_frames = duration_frames.max(last.frame + 1);
+                }
+                let latency_frames = effects
+                    .iter()
+                    .map(|effect| effect.latency_frames)
+                    .sum::<u64>();
+                if latency_frames > u64::from(sample_rate) * 2 {
+                    return Err(format!(
+                        "La compensation de la piste {} dépasse deux secondes.",
+                        track.name
+                    ));
+                }
+                let peak_micros = std::sync::Arc::new(AtomicU64::new(0));
+                track_metrics.push((track.id.clone(), peak_micros.clone()));
+                let preview = std::sync::Arc::new(AtomicU64::new(0));
+                if let Some(plugin) = &track.instrument {
+                    previews.insert(
+                        track.id.clone(),
+                        (plugin.plugin_path.clone(), preview.clone()),
+                    );
+                }
                 tracks.push(TrackRuntime {
                     program: track.program.unwrap_or_else(|| "piano".into()),
                     is_midi,
@@ -1758,7 +2369,10 @@ mod windows_engine {
                     effects,
                     notes: track.notes,
                     midi_events,
-                    active_notes: [false; 128],
+                    controllers,
+                    controller_lanes,
+                    controller_cursor: 0,
+                    vst_notes: [[false; 128]; 16],
                     active_velocity: [0; 128],
                     active_start_frames: [0; 128],
                     active_end_frames: [0; 128],
@@ -1769,11 +2383,13 @@ mod windows_engine {
                     midi_phases: [0.0; 128],
                     event_cursor: 0,
                     last_seek_generation: u64::MAX,
+                    latency_frames,
+                    aligned_generation: u64::MAX,
+                    peak_micros,
+                    preview,
                 });
             }
-            if duration_frames == 0 {
-                duration_frames = u64::from(sample_rate) * 60 * 3;
-            }
+            duration_frames = duration_frames.max(1);
             let transport = std::sync::Arc::new(Transport {
                 position_frames: AtomicU64::new(0),
                 seek_generation: AtomicU64::new(0),
@@ -1781,6 +2397,7 @@ mod windows_engine {
                 sample_rate,
                 duration_frames,
                 render_error: AtomicBool::new(false),
+                metrics: Metrics::default(),
             });
             let controls = std::sync::Arc::new(LiveMixControls {
                 master_gain_bits: AtomicU32::new(db_to_gain(config.master_gain_db).to_bits()),
@@ -1794,6 +2411,7 @@ mod windows_engine {
                 transport: transport.clone(),
                 scratch: [[0.0; 2]; REALTIME_BLOCK_SIZE],
                 track_scratch: [[0.0; 2]; REALTIME_BLOCK_SIZE],
+                was_playing: false,
             };
             let format = supported.sample_format();
             let stream = match format {
@@ -1842,10 +2460,13 @@ mod windows_engine {
                     render_error: false,
                     current_seconds: 0.0,
                     playing: false,
+                    diagnostics: None,
                 },
                 transport,
                 config,
                 controls,
+                track_metrics,
+                previews,
                 _stream: stream,
             })
         }
@@ -1884,6 +2505,7 @@ mod windows_engine {
                 && a.path == b.path
                 && a.clips == b.clips
                 && a.notes == b.notes
+                && a.controllers == b.controllers
                 && same_instrument
                 && same_effects
         })
@@ -1918,6 +2540,11 @@ mod windows_engine {
                 move |data: &mut [T], _| {
                     if data.len() > float_output.len() {
                         data.fill(T::from_sample(0.0));
+                        graph
+                            .transport
+                            .metrics
+                            .graph_errors
+                            .fetch_add(1, Ordering::Relaxed);
                         graph.transport.render_error.store(true, Ordering::Release);
                         return;
                     }
@@ -1928,6 +2555,7 @@ mod windows_engine {
                     }
                 },
                 move |_error| {
+                    errors.metrics.driver_errors.fetch_add(1, Ordering::Relaxed);
                     errors.render_error.store(true, Ordering::Release);
                 },
                 None,

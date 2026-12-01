@@ -157,6 +157,11 @@ export async function fetchDecode(
 }
 
 export class MixPlaybackEngine {
+  private loop: { start: number; end: number } | null = null;
+
+  readonly setLoop = (loop: { start: number; end: number } | null) => {
+    this.loop = loop;
+  };
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private ceiling: GainNode | null = null;
@@ -311,7 +316,7 @@ export class MixPlaybackEngine {
     this.stopRaf();
 
     if (!sources) {
-      if (scoreDocument?.voices.some((voice) => voice.notes.length > 0)) {
+      if (scoreDocument && (hasArrangementMidi(mix, scoreDocument) || this.hasMidiInstrument(mix, scoreDocument))) {
         this.mode = "stems";
         this.label = "MIDI";
         this.loading = true;
@@ -320,7 +325,7 @@ export class MixPlaybackEngine {
         this.duration = this.scoreDuration(scoreDocument);
         await this.applyMix(mix);
         this.configureMidiTracks(scoreDocument, mix);
-        this.ready = true;
+        this.ready = hasArrangementMidi(mix, scoreDocument);
         this.loading = false;
       } else {
         this.mode = "empty";
@@ -606,6 +611,11 @@ export class MixPlaybackEngine {
           scoreTicksToSeconds(document, note.startTick + note.durationTick),
         );
       }
+      if (voice.vst3Instrument) {
+        for (const controller of voice.midiControllers ?? []) {
+          end = Math.max(end, scoreTicksToSeconds(document, controller.tick));
+        }
+      }
     }
     return end > 0 ? end + 0.2 : 0;
   }
@@ -662,17 +672,15 @@ export class MixPlaybackEngine {
     mix: MixDoc | null,
   ): Promise<void> {
     this.scoreDocument = document;
-    if (
-      !this.ctx &&
-      document?.voices.some((voice) => voice.notes.length > 0)
-    ) {
+    const hasMidi = hasArrangementMidi(mix, document);
+    if (!this.ctx && (hasMidi || this.hasMidiInstrument(mix, document))) {
       this.ensureCtx();
-      if (this.mode === "empty") {
-        this.mode = "stems";
-        this.label = "MIDI";
-        this.duration = this.scoreDuration(document);
-        this.ready = true;
-      }
+    }
+    if (!this.lastSources && this.mode !== "generation") {
+      if (!hasMidi && this.playing) this.pause();
+      this.mode = hasMidi ? "stems" : "empty";
+      this.label = hasMidi ? "MIDI" : "";
+      this.ready = hasMidi;
     }
     this.configureMidiTracks(document, mix);
     await this.applyMix(mix);
@@ -816,6 +824,9 @@ export class MixPlaybackEngine {
     if (this.playing) return;
     if (this.offset >= this.duration && this.duration > 0) {
       this.offset = 0;
+    }
+    if (this.loop && (this.offset < this.loop.start || this.offset >= this.loop.end)) {
+      this.offset = this.loop.start;
     }
     this.startSources(this.offset);
     this.playing = true;
@@ -963,6 +974,10 @@ export class MixPlaybackEngine {
   private onSourceEnded() {
     if (!this.playing) return;
     if (this.getCurrentTime() >= this.duration - 0.05) {
+      if (this.loop && this.playing) {
+        this.seek(this.loop.start);
+        return;
+      }
       this.playing = false;
       this.offset = 0;
       this.stopSources(false);
@@ -993,7 +1008,12 @@ export class MixPlaybackEngine {
   private startRaf() {
     this.stopRaf();
     const tick = () => {
-      emitPlaybackPosition(this.getCurrentTime());
+      const current = this.getCurrentTime();
+      if (this.playing && this.loop && current >= this.loop.end) {
+        this.seek(this.loop.start);
+        return;
+      }
+      emitPlaybackPosition(current);
       if (this.playing) this.raf = requestAnimationFrame(tick);
     };
     this.raf = requestAnimationFrame(tick);
@@ -1032,11 +1052,16 @@ export class MixPlaybackEngine {
     disposeMixBakeWorker();
   }
 
+  private hasMidiInstrument(mix: MixDoc | null, score: ScoreDocument | null): boolean {
+    return Boolean(mix && score && mix.tracks.some(track => track.role.toLowerCase() === "midi" &&
+      score.voices.some(voice => voice.id === track.id && voice.vst3Instrument)));
+  }
+
   private async configureNativeRealtime(mix: MixDoc | null): Promise<boolean> {
     const score = this.scoreDocument;
     const canUseNative = Boolean(
       (mix?.tracks.some((track) => track.vst3Effects?.some((effect) => effect.enabled)) ||
-        score?.voices.some((voice) => voice.vst3Instrument && voice.notes.length > 0)) &&
+        this.hasMidiInstrument(mix, score)) &&
         !mix?.vst3MasterInsert?.enabled &&
         !productionIsActive() &&
         !(mix && mixNeedsClipProcessingBake(mix)),
@@ -1083,8 +1108,8 @@ export class MixPlaybackEngine {
     }
 
     for (const voice of score?.voices ?? []) {
-      if (voice.notes.length === 0) continue;
       const track = mixTracks.find((candidate) => candidate.id === voice.id);
+      if (track?.role.toLowerCase() !== "midi") continue;
       const instrument = voice.vst3Instrument;
       const effects = track?.vst3Effects ?? [];
       if (!instrument && !effects.some((effect) => effect.enabled)) continue;
@@ -1118,7 +1143,12 @@ export class MixPlaybackEngine {
           ),
           pitch: note.pitch,
           velocity: note.velocity,
+          channel: note.channel,
         })),
+        controllers: instrument ? voice.midiControllers?.map(event => ({
+          seconds: scoreTicksToSeconds(score!, event.tick),
+          channel: event.channel, kind: event.kind, value: event.value,
+        })) : undefined,
       });
     }
 
@@ -1192,6 +1222,10 @@ export class MixPlaybackEngine {
           return;
         }
         if (this.playing && !status.playing && status.currentSeconds >= this.duration - 0.05) {
+          if (this.loop) {
+            this.seek(this.loop.start);
+            return;
+          }
           this.playing = false;
           this.offset = 0;
           this.nativeClockSeconds = 0;

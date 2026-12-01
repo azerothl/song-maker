@@ -89,6 +89,7 @@ pub struct Vst3ProcessedPcm {
     pub pcm_le: Vec<u8>,
     /// Additional gain reduction used to keep the plugin output under the mix ceiling.
     pub peak_trim_db: f32,
+    pub latency_samples: u32,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -111,6 +112,8 @@ struct WorkerRequest {
     render_frames: usize,
     #[serde(default)]
     midi_notes: Vec<Vst3MidiNote>,
+    #[serde(default)]
+    midi_controllers: Vec<Vst3MidiControllerFrame>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -120,6 +123,8 @@ struct WorkerResponse {
     error: Option<String>,
     plugin: Option<Vst3PluginDescription>,
     peak_trim_db: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    latency_samples: Option<u32>,
     #[serde(default)]
     plugin_state_b64: Option<String>,
 }
@@ -131,6 +136,57 @@ pub struct Vst3MidiNote {
     pub end_frame: u64,
     pub pitch: u8,
     pub velocity: u8,
+    #[serde(default)]
+    pub channel: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MidiControllerKind {
+    Modulation,
+    Sustain,
+    PitchBend,
+}
+
+impl MidiControllerKind {
+    #[cfg(windows)]
+    fn maximum(self) -> u16 {
+        match self {
+            Self::PitchBend => 16383,
+            _ => 127,
+        }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn valid(self, channel: u8, value: u16) -> bool {
+        channel < 16 && value <= self.maximum()
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn event(
+        self,
+        channel: vst3_host::midi::MidiChannel,
+        value: u16,
+    ) -> vst3_host::midi::MidiEvent {
+        use vst3_host::midi::MidiEvent;
+        match self {
+            Self::PitchBend => MidiEvent::PitchBend { channel, value },
+            Self::Modulation | Self::Sustain => MidiEvent::ControlChange {
+                channel,
+                controller: if self == Self::Modulation { 1 } else { 64 },
+                value: value as u8,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Vst3MidiControllerFrame {
+    pub frame: u64,
+    pub kind: MidiControllerKind,
+    pub channel: u8,
+    pub value: u16,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -174,6 +230,7 @@ fn error_response(error: impl Into<String>) -> WorkerResponse {
         error: Some(error.into()),
         plugin: None,
         peak_trim_db: None,
+        latency_samples: None,
         plugin_state_b64: None,
     }
 }
@@ -304,6 +361,7 @@ fn plugin_parameters(
                 output_path: None,
                 render_frames: 0,
                 midi_notes: Vec::new(),
+                midi_controllers: Vec::new(),
             },
             None,
         )?;
@@ -380,6 +438,7 @@ fn process_pcm(
                 output_path: Some("output.pcm".into()),
                 render_frames: 0,
                 midi_notes: Vec::new(),
+                midi_controllers: Vec::new(),
             },
             Some(&pcm_le),
         )?;
@@ -389,6 +448,7 @@ fn process_pcm(
         Ok(Vst3ProcessedPcm {
             pcm_le,
             peak_trim_db: response.response.peak_trim_db.unwrap_or(0.0),
+            latency_samples: response.response.latency_samples.unwrap_or(0),
         })
     }
 }
@@ -401,6 +461,7 @@ pub fn render_midi_pcm(
     sample_rate: u32,
     render_frames: usize,
     midi_notes: Vec<Vst3MidiNote>,
+    midi_controllers: Vec<Vst3MidiControllerFrame>,
 ) -> Result<Vec<u8>, String> {
     #[cfg(not(windows))]
     {
@@ -411,6 +472,7 @@ pub fn render_midi_pcm(
             sample_rate,
             render_frames,
             midi_notes,
+            midi_controllers,
         );
         Err("L’hôte VST3 est actuellement disponible dans la version Windows.".into())
     }
@@ -430,10 +492,18 @@ pub fn render_midi_pcm(
         if midi_notes.iter().any(|note| {
             note.pitch > 127
                 || note.velocity > 127
+                || note.channel > 15
                 || note.start_frame >= note.end_frame
                 || note.end_frame > render_frames as u64
         }) {
             return Err("La partition MIDI contient une note invalide.".into());
+        }
+        if midi_controllers.len() > 100_000
+            || midi_controllers.iter().any(|event| {
+                event.frame >= render_frames as u64 || !event.kind.valid(event.channel, event.value)
+            })
+        {
+            return Err("La partition MIDI contient un contrôleur invalide.".into());
         }
         validate_plugin_parameters(&parameters)?;
         let response = run_worker(
@@ -448,6 +518,7 @@ pub fn render_midi_pcm(
                 output_path: Some("output.pcm".into()),
                 render_frames,
                 midi_notes,
+                midi_controllers,
             },
             None,
         )?;
@@ -465,8 +536,9 @@ pub async fn vst3_render_midi_pcm(
     sample_rate: u32,
     render_frames: usize,
     midi_notes: Vec<Vst3MidiNote>,
-) -> Result<Vec<u8>, String> {
-    tokio::task::spawn_blocking(move || {
+    midi_controllers: Option<Vec<Vst3MidiControllerFrame>>,
+) -> Result<tauri::ipc::Response, String> {
+    let pcm = tokio::task::spawn_blocking(move || {
         render_midi_pcm(
             plugin_path,
             parameters,
@@ -474,10 +546,12 @@ pub async fn vst3_render_midi_pcm(
             sample_rate,
             render_frames,
             midi_notes,
+            midi_controllers.unwrap_or_default(),
         )
     })
     .await
-    .map_err(|error| format!("Le rendu MIDI s’est arrêté : {error}"))?
+    .map_err(|error| format!("Le rendu MIDI s’est arrêté : {error}"))??;
+    Ok(tauri::ipc::Response::new(pcm))
 }
 
 #[tauri::command]
@@ -1097,6 +1171,7 @@ fn run_worker_request(request: WorkerRequest) -> Result<WorkerResponse, String> 
                 parameters,
             }),
             peak_trim_db: None,
+            latency_samples: None,
             plugin_state_b64: None,
         });
     }
@@ -1135,6 +1210,7 @@ fn run_worker_request(request: WorkerRequest) -> Result<WorkerResponse, String> 
         let process_result = render_midi_blocks(
             &mut plugin,
             &request.midi_notes,
+            &request.midi_controllers,
             request.render_frames,
             output_bus,
         );
@@ -1147,6 +1223,7 @@ fn run_worker_request(request: WorkerRequest) -> Result<WorkerResponse, String> 
             error: None,
             plugin: None,
             peak_trim_db: Some(0.0),
+            latency_samples: None,
             plugin_state_b64: None,
         });
     }
@@ -1187,7 +1264,19 @@ fn run_worker_request(request: WorkerRequest) -> Result<WorkerResponse, String> 
     plugin
         .start_processing()
         .map_err(|e| format!("Démarrage du traitement VST3 impossible : {e}"))?;
-    let process_result = process_blocks(&mut plugin, &input, frame_count, input_bus, output_bus);
+    let latency = plugin.latency_samples() as usize;
+    let process_result = if latency > request.sample_rate as usize * 2 {
+        Err("La compensation de cet effet dépasse deux secondes.".into())
+    } else {
+        process_blocks(
+            &mut plugin,
+            &input,
+            frame_count,
+            latency,
+            input_bus,
+            output_bus,
+        )
+    };
     let _ = plugin.stop_processing();
     let mut output = process_result?;
 
@@ -1214,6 +1303,7 @@ fn run_worker_request(request: WorkerRequest) -> Result<WorkerResponse, String> 
         error: None,
         plugin: None,
         peak_trim_db: Some(peak_trim_db),
+        latency_samples: Some(latency as u32),
         plugin_state_b64: None,
     })
 }
@@ -1222,6 +1312,7 @@ fn run_worker_request(request: WorkerRequest) -> Result<WorkerResponse, String> 
 fn render_midi_blocks(
     plugin: &mut vst3_host::Plugin,
     notes: &[Vst3MidiNote],
+    controllers: &[Vst3MidiControllerFrame],
     frame_count: usize,
     output_bus: AudioBusSelection,
 ) -> Result<Vec<u8>, String> {
@@ -1230,12 +1321,37 @@ fn render_midi_blocks(
         .create_bus_audio_buffers(SAMPLE_BLOCK)
         .map_err(|e| format!("Préparation des bus audio de l’instrument impossible : {e}"))?;
 
-    let mut events = Vec::with_capacity(notes.len() * 2);
-    for note in notes {
-        events.push((note.start_frame, 1u8, note.pitch, note.velocity));
-        events.push((note.end_frame, 0u8, note.pitch, 0u8));
+    let mut events = Vec::with_capacity(notes.len() * 2 + controllers.len());
+    for controller in controllers {
+        let channel = MidiChannel::from_index(controller.channel).ok_or("Canal MIDI invalide.")?;
+        events.push((
+            controller.frame,
+            0,
+            controller.kind.event(channel, controller.value),
+        ));
     }
-    events.sort_by_key(|(frame, order, pitch, _)| (*frame, *order, *pitch));
+    for note in notes {
+        let channel = MidiChannel::from_index(note.channel).ok_or("Canal MIDI invalide.")?;
+        events.push((
+            note.start_frame,
+            2,
+            MidiEvent::NoteOn {
+                channel,
+                note: note.pitch,
+                velocity: note.velocity,
+            },
+        ));
+        events.push((
+            note.end_frame,
+            1,
+            MidiEvent::NoteOff {
+                channel,
+                note: note.pitch,
+                velocity: 0,
+            },
+        ));
+    }
+    events.sort_by_key(|(frame, order, _)| (*frame, *order));
 
     let mut output = vec![0u8; frame_count * 8];
     let mut event_index = 0usize;
@@ -1244,7 +1360,7 @@ fn render_midi_blocks(
         let frames = (frame_count - frame_offset).min(SAMPLE_BLOCK);
         let block_end = frame_offset + frames;
         audio.clear();
-        while let Some((event_frame, order, pitch, velocity)) = events.get(event_index).copied() {
+        while let Some((event_frame, _, event)) = events.get(event_index).copied() {
             if event_frame >= block_end as u64 {
                 break;
             }
@@ -1252,19 +1368,6 @@ fn render_midi_blocks(
                 event_index += 1;
                 continue;
             }
-            let event = if order == 0 {
-                MidiEvent::NoteOff {
-                    channel: MidiChannel::Ch1,
-                    note: pitch,
-                    velocity: 0,
-                }
-            } else {
-                MidiEvent::NoteOn {
-                    channel: MidiChannel::Ch1,
-                    note: pitch,
-                    velocity,
-                }
-            };
             plugin
                 .send_midi_event_at(event, (event_frame - frame_offset as u64) as i32)
                 .map_err(|e| format!("Envoi MIDI au plugin VST3 impossible : {e}"))?;
@@ -1309,6 +1412,7 @@ fn process_blocks(
     plugin: &mut vst3_host::Plugin,
     input: &[u8],
     frame_count: usize,
+    latency: usize,
     input_bus: AudioBusSelection,
     output_bus: AudioBusSelection,
 ) -> Result<Vec<u8>, String> {
@@ -1317,10 +1421,11 @@ fn process_blocks(
         .map_err(|e| format!("Préparation des bus audio du plugin impossible : {e}"))?;
     let mut output = vec![0u8; input.len()];
     let mut frame_offset = 0usize;
-    while frame_offset < frame_count {
-        let frames = (frame_count - frame_offset).min(SAMPLE_BLOCK);
+    let process_frames = frame_count + latency;
+    while frame_offset < process_frames {
+        let frames = (process_frames - frame_offset).min(SAMPLE_BLOCK);
         audio.clear();
-        for i in 0..frames {
+        for i in 0..frame_count.saturating_sub(frame_offset).min(frames) {
             let base = (frame_offset + i) * 8;
             let left = f32::from_le_bytes(input[base..base + 4].try_into().unwrap());
             let right = f32::from_le_bytes(input[base + 4..base + 8].try_into().unwrap());
@@ -1336,30 +1441,25 @@ fn process_blocks(
             .process_bus_audio(&mut audio)
             .map_err(|e| format!("Plugin VST3 en erreur : {e}"))?;
         let channels = &audio.outputs[output_bus.0].channels;
-        if output_bus.1 == 1 {
-            for (i, sample) in channels[0].iter().copied().take(frames).enumerate() {
-                write_stereo_frame(
-                    &mut output,
-                    frame_offset + i,
-                    mono_to_stereo(sample),
-                    "Le plugin VST3 a produit un échantillon invalide.",
-                )?;
-            }
-        } else {
-            for (i, (left, right)) in channels[0]
-                .iter()
-                .copied()
-                .zip(channels[1].iter().copied())
-                .take(frames)
-                .enumerate()
-            {
-                write_stereo_frame(
-                    &mut output,
-                    frame_offset + i,
-                    (left, right),
-                    "Le plugin VST3 a produit un échantillon invalide.",
-                )?;
-            }
+        let skip = latency.saturating_sub(frame_offset).min(frames);
+        for (i, left) in channels[0]
+            .iter()
+            .copied()
+            .enumerate()
+            .take(frames)
+            .skip(skip)
+        {
+            let stereo = if output_bus.1 == 1 {
+                mono_to_stereo(left)
+            } else {
+                (left, channels[1][i])
+            };
+            write_stereo_frame(
+                &mut output,
+                frame_offset + i - latency,
+                stereo,
+                "Le plugin VST3 a produit un échantillon invalide.",
+            )?;
         }
         frame_offset += frames;
     }

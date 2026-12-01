@@ -61,6 +61,7 @@ type ParsedMidi = {
 type ParsedTrack = {
   name: string | null;
   channel: number | null;
+  controllers: Omit<NonNullable<ScoreVoice["midiControllers"]>[number], "id">[];
   notes: {
     startTick: number;
     durationTick: number;
@@ -158,6 +159,7 @@ export function importMidiToScoreDocument(
         durationTick: dur,
         pitch: n.pitch,
         velocity: n.velocity,
+        channel: n.channel,
       };
     });
 
@@ -185,6 +187,9 @@ export function importMidiToScoreDocument(
       name: track.name ?? `Track ${index + 1}`,
       role: isMelody ? ("melody" as const) : ("other" as const),
       notes,
+      ...(track.controllers.length ? { midiControllers: track.controllers.map((event, i) => ({
+        ...event, id: `trk${index}-cc${i}`, tick: toInternal(event.tick),
+      })) } : {}),
       ...(isMelody ? { abcVoice: "Vocal" as const } : {}),
     };
   });
@@ -313,6 +318,7 @@ function parseSmf(bytes: Uint8Array): ParsedMidi {
     offset = trackEnd;
 
     const notes: ParsedTrack["notes"] = [];
+    const controllers: ParsedTrack["controllers"] = [];
     const open = new Map<string, { tick: number; velocity: number; channel: number }>();
     let tick = 0;
     let i = trackStart;
@@ -391,7 +397,18 @@ function parseSmf(bytes: Uint8Array): ParsedMidi {
         continue;
       }
 
-      // Skip other channel voice / sysex roughly
+      if (eventType === 0xb0 || eventType === 0xe0) {
+        const low = bytes[i++];
+        const high = bytes[i++];
+        if (low === undefined || high === undefined || low > 127 || high > 127) continue;
+        if (eventType === 0xe0) controllers.push({ kind: "pitchBend", channel, tick, value: low | (high << 7) });
+        else if (low === 1 || low === 64) controllers.push({
+          kind: low === 1 ? "modulation" : "sustain", channel, tick, value: high,
+        });
+        continue;
+      }
+
+      // Skip unsupported channel voice and system events.
       if (eventType === 0xc0 || eventType === 0xd0) {
         i += 1;
       } else if (status === 0xf0 || status === 0xf7) {
@@ -406,6 +423,7 @@ function parseSmf(bytes: Uint8Array): ParsedMidi {
       name: trackName,
       channel: lastChannel,
       notes,
+      controllers,
     });
   }
 

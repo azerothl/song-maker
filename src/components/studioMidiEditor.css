@@ -1,0 +1,185 @@
+.studio-midi-dock-wrapper {
+  display: flex;
+  min-width: 0;
+  min-height: min(250px, 42vh);
+  flex: 0 1 var(--midi-dock-size, 55%);
+  max-height: 76%;
+}
+
+.studio-midi-dock-wrapper > .studio-midi-dock {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.studio-midi-dock-track select {
+  min-width: 0;
+  max-width: min(36vw, 24rem);
+}
+
+.studio-midi-instrument-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-midi-height {
+  width: clamp(3rem, 9vw, 8rem);
+  flex: none;
+}
+
+:is(.studio-midi-dock, .studio-midi-editor) .studio-midi-edit-content[data-inspector-position="side"]:not(:has(.studio-midi-instrument-settings[open])) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(170px, 1fr) auto;
+}
+
+:is(.studio-midi-dock, .studio-midi-editor) .studio-midi-edit-content[data-inspector-position="side"] > .studio-midi-edit-toolbar {
+  min-height: 0;
+  flex-wrap: wrap;
+}
+
+:is(.studio-midi-dock, .studio-midi-editor) .studio-midi-edit-content[data-inspector-position="side"]:not(:has(.studio-midi-instrument-settings[open])) > .studio-midi-instrument-settings {
+  grid-column: 1;
+  grid-row: 3;
+  justify-self: start;
+  margin: 0;
+}
+
+:is(.studio-midi-dock, .studio-midi-editor) .studio-piano-roll.piano-roll {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: visible;
+  gap: 0.35rem;
+}
+
+:is(.studio-midi-dock, .studio-midi-editor) .studio-piano-roll.piano-roll > .piano-scroll {
+  flex: 1 1 230px;
+  height: auto;
+  min-height: 130px;
+}
+
+:is(.studio-midi-dock, .studio-midi-editor) .studio-piano-roll > .piano-toolbar .piano-toolbar-main,
+:is(.studio-midi-dock, .studio-midi-editor) .studio-piano-roll .piano-note-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.45rem;
+}
+
+.studio-piano-roll .piano-note-tools :is(label, summary),
+.piano-reference-legend {
+  font-size: 0.82rem;
+}
+
+.piano-reference-picker { position: relative; }
+
+.piano-reference-picker[open] {
+  z-index: 5;
+}
+
+.piano-reference-picker > div {
+  position: absolute;
+  inset-inline-end: 0;
+  width: max-content;
+  max-width: min(60vw, 22rem);
+  max-height: 12rem;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 0.35rem;
+  background: var(--bg1);
+}
+
+.piano-reference-picker label {
+  display: block;
+  padding: 0.25rem 0.4rem;
+  background: var(--bg1);
+}
+
+.piano-reference-note,
+.piano-selection-box,
+.piano-playhead {
+  position: absolute;
+  pointer-events: none;
+}
+
+.piano-playhead {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--accent);
+  z-index: 1;
+}
+
+.piano-reference-note {
+  border: 1px dashed currentColor;
+  color: var(--text2, currentColor);
+}
+
+.piano-selection-box {
+  z-index: 3;
+  border: 1px solid currentColor;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.piano-quantize-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.piano-quantize-fields label {
+  display: grid;
+}
+
+.piano-quantize-fields input,
+.piano-velocity input,
+.piano-paste-position {
+  width: 5rem;
+}
+
+.piano-velocity { min-width: 0; }
+.piano-velocity > label { font-size: 0.82rem; }
+.piano-velocity-scroll { margin-left: 56px; overflow: hidden; }
+.piano-velocity-track { position: relative; height: 42px; border-bottom: 1px solid var(--line); }
+.piano-velocity-bar {
+  position: absolute;
+  bottom: 0;
+  width: 6px;
+  border: 1px solid var(--line);
+  padding: 0;
+  touch-action: none;
+  background: var(--stem-midi);
+}
+.piano-velocity-bar[aria-pressed="true"] { border-color: currentColor; }
+.piano-velocity-bar:focus-visible { z-index: 2; }
+
+.studio-midi-position { width: 100%; }
+
+.production-track-identity {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+.production-track-instrument {
+  font-size: 0.72rem;
+  line-height: 1.15;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.studio-audio-diagnostics {
+  font-size: 0.84rem;
+  min-width: 10rem;
+}
+
+.studio-audio-diagnostics dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 0.25rem 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-audio-diagnostics dd { margin: 0; text-align: end; }
+.studio-audio-diagnostic-track { display: contents; }

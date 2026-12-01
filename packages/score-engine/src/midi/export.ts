@@ -1,5 +1,5 @@
 import { INTERNAL_PPQ } from "../constants.js";
-import type { ScoreDocument } from "../types/score-document.js";
+import type { MidiControllerEvent, NoteEvent, ScoreDocument } from "../types/score-document.js";
 
 /**
  * Export a ScoreDocument to a Format 1 SMF (multi-track).
@@ -16,10 +16,10 @@ export function exportScoreDocumentToMidi(doc: ScoreDocument): Uint8Array {
   tracks.push(buildConductorTrack(doc));
 
   if (doc.voices.length === 0) {
-    tracks.push(buildNoteTrack("empty", [], 0));
+    tracks.push(buildNoteTrack("empty", [], [], 0));
   } else {
     doc.voices.forEach((voice, index) => {
-      tracks.push(buildNoteTrack(voice.name || `Track ${index + 1}`, voice.notes, index));
+      tracks.push(buildNoteTrack(voice.name || `Track ${index + 1}`, voice.notes, voice.midiControllers ?? [], index));
     });
   }
 
@@ -80,7 +80,8 @@ function buildConductorTrack(doc: ScoreDocument): number[] {
 
 function buildNoteTrack(
   name: string,
-  notes: { startTick: number; durationTick: number; pitch: number; velocity: number }[],
+  notes: NoteEvent[],
+  controllers: MidiControllerEvent[],
   channel: number,
 ): number[] {
   const events: { tick: number; bytes: number[] }[] = [];
@@ -90,10 +91,16 @@ function buildNoteTrack(
     bytes: [0xff, 0x03, nameBytes.length, ...nameBytes],
   });
 
-  type Edge = { tick: number; on: boolean; pitch: number; velocity: number };
+  for (const controller of controllers) {
+    const ch = Math.min(15, Math.max(0, controller.channel));
+    events.push({ tick: Math.max(0, controller.tick), bytes: controller.kind === "pitchBend"
+      ? [0xe0 | ch, controller.value & 127, (controller.value >> 7) & 127]
+      : [0xb0 | ch, controller.kind === "modulation" ? 1 : 64, controller.value & 127] });
+  }
+  type Edge = { tick: number; on: boolean; pitch: number; velocity: number; ch: number };
   const edges: Edge[] = [];
-  const ch = Math.min(15, Math.max(0, channel));
   for (const n of notes) {
+    const ch = Math.min(15, Math.max(0, n.channel ?? channel));
     const vel = Math.min(127, Math.max(1, Math.round(n.velocity)));
     const pitch = Math.min(127, Math.max(0, Math.round(n.pitch)));
     edges.push({
@@ -101,25 +108,27 @@ function buildNoteTrack(
       on: true,
       pitch,
       velocity: vel,
+      ch,
     });
     edges.push({
       tick: Math.max(0, n.startTick + Math.max(1, n.durationTick)),
       on: false,
       pitch,
       velocity: 0,
+      ch,
     });
   }
-  edges.sort((a, b) => a.tick - b.tick || Number(b.on) - Number(a.on));
+  edges.sort((a, b) => a.tick - b.tick || Number(a.on) - Number(b.on));
   for (const e of edges) {
     if (e.on) {
       events.push({
         tick: e.tick,
-        bytes: [0x90 | ch, e.pitch, e.velocity],
+        bytes: [0x90 | e.ch, e.pitch, e.velocity],
       });
     } else {
       events.push({
         tick: e.tick,
-        bytes: [0x80 | ch, e.pitch, 0x00],
+        bytes: [0x80 | e.ch, e.pitch, 0x00],
       });
     }
   }

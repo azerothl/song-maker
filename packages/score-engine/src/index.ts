@@ -5,6 +5,7 @@ export type {
   ScoreVst3Instrument,
   ScoreVoiceRole,
   NoteEvent,
+  MidiControllerEvent,
   TempoEvent,
   TimeSignatureEvent,
   KeySignatureEvent,
