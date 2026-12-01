@@ -722,7 +722,12 @@ export class MixPlaybackEngine {
     this.configureMidiTracks(this.scoreDocument, mix);
     if (!this.master) return;
     this.lastMix = mix;
+    const previousRouting = JSON.stringify([...this.nativeTrackIds, ...this.nativeMidiTrackIds]);
+    const wasBaked = this.productionBake;
+    const positionBeforeConfigure = this.getCurrentTime();
     const nativeRealtimeReady = await this.configureNativeRealtime(mix);
+    const routingChanged = previousRouting !== JSON.stringify([...this.nativeTrackIds, ...this.nativeMidiTrackIds]);
+    if (!nativeRealtimeReady) this.stopRealtimeStatusPoll();
     if (this.mode === "generation" && !hasArrangementMidi(mix, this.scoreDocument)) {
       this.activeBakeJob?.cancel();
       this.bakeGeneration++;
@@ -810,10 +815,12 @@ export class MixPlaybackEngine {
       this.duration = Math.max(this.duration, end);
     }
     this.applyCeilingFromBuffers();
-    if (clipsChanged && this.playing) {
-      const t = this.getCurrentTime();
+    const nativeNeedsStart = nativeRealtimeReady && !this.nativeClockPlaying;
+    if (this.playing && (clipsChanged || routingChanged || wasBaked || nativeNeedsStart)) {
+      const t = routingChanged || nativeNeedsStart ? positionBeforeConfigure : this.getCurrentTime();
       this.stopSources(false);
       this.startSources(t);
+      if (nativeRealtimeReady) this.startRealtimeStatusPoll();
     }
     this.notify();
   }
@@ -864,7 +871,7 @@ export class MixPlaybackEngine {
     this.nativeClockSeconds = t;
     this.nativeClockUpdatedAt = performance.now();
     this.nativeClockPlaying = wasPlaying && this.nativeRealtimeActive;
-    if (this.nativeRealtimeActive) {
+    if (this.nativeRealtimeActive && !wasPlaying) {
       void api.vst3RealtimeSeek(t).catch(() => undefined);
     }
     this.playing = false;
@@ -1085,12 +1092,11 @@ export class MixPlaybackEngine {
     const anySolo = mixTracks.some((track) => track.solo);
     for (const track of mixTracks) {
       const effects = track.vst3Effects ?? [];
-      if (!effects.some((effect) => effect.enabled)) continue;
-      if (track.mute || (anySolo && !track.solo)) continue;
       const stem = sourceByTrack.get(track.id);
-      const isMidi = track.role.toLowerCase() === "midi";
-      if (isMidi) continue;
-      if (!isMidi && !stem) continue;
+      if (track.role.toLowerCase() === "midi" || !stem) continue;
+      const hasEffect = effects.some((effect) => effect.enabled);
+      const canShareClock = this.mode === "stems" && track.clips.length > 0 && /\.wav$/i.test(stem.path);
+      if (!hasEffect && !canShareClock) continue;
       tracks.push({
         id: track.id,
         name: track.name,
@@ -1113,7 +1119,6 @@ export class MixPlaybackEngine {
       const instrument = voice.vst3Instrument;
       const effects = track?.vst3Effects ?? [];
       if (!instrument && !effects.some((effect) => effect.enabled)) continue;
-      if (track?.mute || (anySolo && !track?.solo)) continue;
       if (tracks.some((candidate) => candidate.id === voice.id)) continue;
       tracks.push({
         id: voice.id,
@@ -1152,7 +1157,7 @@ export class MixPlaybackEngine {
       });
     }
 
-    if (tracks.length === 0) {
+    if (!tracks.some(track => track.instrument || track.effects.some(effect => effect.enabled))) {
       if (this.nativeConfigKey) void api.vst3RealtimeStop().catch(() => undefined);
       this.nativeRealtimeActive = false;
       this.nativeTrackIds.clear();
@@ -1171,7 +1176,6 @@ export class MixPlaybackEngine {
     };
     const key = `${this.projectId ?? ""}:${JSON.stringify(config)}`;
     if (key === this.nativeConfigKey && this.nativeRealtimeActive) return true;
-    const wasPlaying = this.playing;
     const current = this.getCurrentTime();
     try {
       const status = await api.vst3RealtimeConfigure(config);
@@ -1181,14 +1185,9 @@ export class MixPlaybackEngine {
         this.nativeTrackIds.size > 0 || this.nativeMidiTrackIds.size > 0;
       this.nativeConfigKey = this.nativeRealtimeActive ? key : "";
       this.duration = Math.max(this.duration, status.durationSeconds);
-      this.nativeClockSeconds = current;
+      this.nativeClockSeconds = status.playing ? status.currentSeconds : current;
       this.nativeClockUpdatedAt = performance.now();
-      this.nativeClockPlaying = false;
-      if (wasPlaying && this.nativeRealtimeActive) {
-        this.nativeClockPlaying = true;
-        void api.vst3RealtimePlay(current).catch(() => undefined);
-        this.startRealtimeStatusPoll();
-      }
+      this.nativeClockPlaying = status.playing;
       return this.nativeRealtimeActive;
     } catch (error) {
       void api.vst3RealtimeStop().catch(() => undefined);
@@ -1208,9 +1207,9 @@ export class MixPlaybackEngine {
 
   private startRealtimeStatusPoll() {
     this.stopRealtimeStatusPoll();
-    this.realtimeStatusTimer = setInterval(() => {
+    const timer = setInterval(() => {
       void api.vst3RealtimeStatus().then((status) => {
-        if (!status) return;
+        if (!status || this.realtimeStatusTimer !== timer) return;
         this.nativeClockSeconds = status.currentSeconds;
         this.nativeClockUpdatedAt = performance.now();
         this.nativeClockPlaying = status.playing;
@@ -1237,6 +1236,7 @@ export class MixPlaybackEngine {
         }
       }).catch(() => undefined);
     }, 250);
+    this.realtimeStatusTimer = timer;
   }
 
   private stopRealtimeStatusPoll() {
