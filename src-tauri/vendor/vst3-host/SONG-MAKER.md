@@ -7,5 +7,11 @@ On Windows, Syntronik 2 2.1.3 crashes at teardown after an unattached editor
 view has been created and released. For its VST3 class, the host skips temporary
 views and reads the dimensions from the real view once it is attached.
 
+The same editor path is used for AmpliTube 5 and T-RackS 5 effects on Windows.
+AmpliTube 5 can fault during final COM release after it has already produced
+audio. Song Maker runs its renders in single-use child processes. T-RackS 5
+effects also render in child processes because some failed during loading or
+playback on Windows.
+
 Retest metadata inspection, editor open and close, MIDI playback, and project
 reload with the installed Syntronik 2 plug-in before removing this patch.

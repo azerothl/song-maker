@@ -12,8 +12,10 @@ use crate::vst3_spike::{default_scan_roots, scan_roots};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+#[cfg(any(windows, test))]
+use std::path::Path;
 #[cfg(windows)]
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 #[cfg(windows)]
 use std::process::{Child, Command, ExitStatus, Stdio};
 #[cfg(windows)]
@@ -607,7 +609,14 @@ fn run_worker_in_dir(
     input: Option<&[u8]>,
     work_dir: &Path,
 ) -> Result<WorkerExecution, String> {
-    let timeout = worker_timeout(&request.operation);
+    let compatibility = InsertCompatibility::for_path(Path::new(&request.plugin_path));
+    let timeout = if compatibility == InsertCompatibility::AmpliTube
+        && matches!(request.operation.as_str(), "inspect" | "inspect_metadata")
+    {
+        Duration::from_secs(45)
+    } else {
+        worker_timeout(&request.operation)
+    };
     if let Some(input) = input {
         let input_path = work_dir.join("input.pcm");
         std::fs::write(&input_path, input).map_err(|e| format!("Préparation de l’audio : {e}"))?;
@@ -1054,18 +1063,26 @@ fn run_editor_window(
     }
     window.close();
 
-    let plugin = plugin.lock().unwrap_or_else(|poison| poison.into_inner());
-    let parameters = plugin
+    let instance = plugin.lock().unwrap_or_else(|poison| poison.into_inner());
+    let parameters = instance
         .get_parameters()
         .map_err(|e| format!("Lecture des réglages du plugin impossible : {e}"))?
         .into_iter()
         .map(|parameter| (parameter.id, parameter.value))
         .collect();
-    let state = plugin
+    let state = instance
         .save_state()
         .map_err(|e| format!("Sauvegarde de l’état du plugin impossible : {e}"))?;
     if state.len() > MAX_PLUGIN_STATE_BYTES {
         return Err("L’état du plugin VST3 dépasse la taille maximale autorisée.".into());
+    }
+    let exit_with_plugin = worker_exit_with_plugin(&instance);
+    drop(instance);
+    drop(window);
+    if exit_with_plugin {
+        // The view has been detached and its state captured. This single-use
+        // process exits as soon as the response has been written.
+        std::mem::forget(plugin);
     }
     Ok(EditorWorkerResponse {
         ok: true,
@@ -1121,6 +1138,42 @@ fn pump_plugin_editor_messages() {
     }
 }
 
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InsertCompatibility {
+    Standard,
+    AmpliTube,
+    LegacyTRackS,
+}
+
+#[cfg(any(windows, test))]
+impl InsertCompatibility {
+    pub(crate) fn for_path(path: &Path) -> Self {
+        let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
+            return Self::Standard;
+        };
+        if name.eq_ignore_ascii_case("AmpliTube 5") {
+            Self::AmpliTube
+        } else if name
+            .get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("TR5 "))
+        {
+            Self::LegacyTRackS
+        } else {
+            Self::Standard
+        }
+    }
+}
+
+#[cfg(windows)]
+fn worker_exit_with_plugin(plugin: &vst3_host::Plugin) -> bool {
+    let info = plugin.info();
+    info.vendor == "IK Multimedia"
+        && info
+            .uid
+            .eq_ignore_ascii_case("56535441746235616D706C6974756265")
+}
+
 #[cfg(windows)]
 fn run_worker_request(request: WorkerRequest) -> Result<WorkerResponse, String> {
     validate_plugin_parameters(&request.parameters)?;
@@ -1130,6 +1183,21 @@ fn run_worker_request(request: WorkerRequest) -> Result<WorkerResponse, String> 
         SAMPLE_BLOCK,
     )
     .map_err(|e| format!("Chargement du plugin impossible : {e}"))?;
+    let result = process_worker_request(request, &mut plugin);
+    if worker_exit_with_plugin(&plugin) {
+        // AmpliTube 5 can fault during its final COM release, even after
+        // successful termination. Let Windows reclaim it on process exit
+        // so the caller still receives the fully computed result.
+        std::mem::forget(plugin);
+    }
+    result
+}
+
+#[cfg(windows)]
+fn process_worker_request(
+    request: WorkerRequest,
+    plugin: &mut vst3_host::Plugin,
+) -> Result<WorkerResponse, String> {
     let info = plugin.info().clone();
 
     if let Some(state_b64) = request.plugin_state_b64.as_deref() {
@@ -1212,7 +1280,7 @@ fn run_worker_request(request: WorkerRequest) -> Result<WorkerResponse, String> 
         {
             return Err("Durée ou partition invalide pour le rendu VST3.".into());
         }
-        let (_, output_bus) = configure_audio_buses(&mut plugin, false)?;
+        let (_, output_bus) = configure_audio_buses(plugin, false)?;
         for (id, value) in &request.parameters {
             if !value.is_finite() || !(0.0..=1.0).contains(value) {
                 return Err(format!("Valeur de paramètre invalide pour {id}."));
@@ -1229,7 +1297,7 @@ fn run_worker_request(request: WorkerRequest) -> Result<WorkerResponse, String> 
             .start_processing()
             .map_err(|e| format!("Démarrage de l’instrument VST3 impossible : {e}"))?;
         let process_result = render_midi_blocks(
-            &mut plugin,
+            plugin,
             &request.midi_notes,
             &request.midi_controllers,
             request.render_frames,
@@ -1273,7 +1341,7 @@ fn run_worker_request(request: WorkerRequest) -> Result<WorkerResponse, String> 
     if frame_count.saturating_mul(8) > MAX_PCM_BYTES {
         return Err("Audio trop long pour le rendu VST3.".into());
     }
-    let (input_bus, output_bus) = configure_audio_buses(&mut plugin, true)?;
+    let (input_bus, output_bus) = configure_audio_buses(plugin, true)?;
     for (id, value) in &request.parameters {
         if !value.is_finite() || !(0.0..=1.0).contains(value) {
             return Err(format!("Valeur de paramètre invalide pour {id}."));
@@ -1289,17 +1357,19 @@ fn run_worker_request(request: WorkerRequest) -> Result<WorkerResponse, String> 
     let process_result = if latency > request.sample_rate as usize * 2 {
         Err("La compensation de cet effet dépasse deux secondes.".into())
     } else {
-        process_blocks(
-            &mut plugin,
-            &input,
-            frame_count,
-            latency,
-            input_bus,
-            output_bus,
-        )
+        process_blocks(plugin, &input, frame_count, latency, input_bus, output_bus)
     };
     let _ = plugin.stop_processing();
     let mut output = process_result?;
+    if InsertCompatibility::for_path(Path::new(&request.plugin_path))
+        == InsertCompatibility::LegacyTRackS
+        && legacy_effect_returned_silence(&input, &output)
+    {
+        return Err(format!(
+            "{} a renvoyé un signal silencieux sur ce passage. Désactivez cet insert pour écouter ou exporter la piste, ou vérifiez son installation dans T-RackS 5.",
+            info.name
+        ));
+    }
 
     let ceiling = 10.0f32.powf(request.peak_ceiling_db.clamp(-24.0, 0.0) / 20.0);
     let peak = output
@@ -1326,6 +1396,46 @@ fn run_worker_request(request: WorkerRequest) -> Result<WorkerResponse, String> 
         latency_samples: Some(latency as u32),
         plugin_state_b64: None,
     })
+}
+
+#[cfg(any(windows, test))]
+fn legacy_effect_returned_silence(input: &[u8], output: &[u8]) -> bool {
+    fn samples(bytes: &[u8]) -> impl Iterator<Item = f32> + '_ {
+        bytes
+            .chunks_exact(4)
+            .map(|bytes| f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+    samples(input).any(|value| value.abs() > 0.0001) && samples(output).all(|value| value == 0.0)
+}
+
+#[cfg(test)]
+mod insert_compatibility_tests {
+    use super::*;
+
+    #[test]
+    fn isolates_legacy_effects_and_amplitube_but_not_their_modern_counterparts() {
+        assert_eq!(
+            InsertCompatibility::for_path(Path::new("tr5 CSR Room.vst3")),
+            InsertCompatibility::LegacyTRackS
+        );
+        assert_eq!(
+            InsertCompatibility::for_path(Path::new("AmpliTube 5.vst3")),
+            InsertCompatibility::AmpliTube
+        );
+        assert_eq!(
+            InsertCompatibility::for_path(Path::new("CSR Room v6.vst3")),
+            InsertCompatibility::Standard
+        );
+    }
+
+    #[test]
+    fn reports_silence_only_when_there_is_audible_input_and_no_output() {
+        let silence = 0.0_f32.to_le_bytes();
+        let audible = 0.1_f32.to_le_bytes();
+        assert!(legacy_effect_returned_silence(&audible, &silence));
+        assert!(!legacy_effect_returned_silence(&silence, &silence));
+        assert!(!legacy_effect_returned_silence(&audible, &audible));
+    }
 }
 
 #[cfg(windows)]
