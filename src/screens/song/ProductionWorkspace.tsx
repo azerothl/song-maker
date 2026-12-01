@@ -30,6 +30,8 @@ import { QwenMixAssistant } from "../../components/QwenMixAssistant";
 import { RecordTrackPanel } from "../../components/RecordTrackPanel";
 import { ProductionAddTrackMenu } from "../../components/production/ProductionAddTrackMenu";
 import { ProductionTrackTools } from "../../components/production/ProductionTrackTools";
+import { StudioAudioDiagnostics } from "../../components/production/StudioAudioDiagnostics";
+import { MidiPlaybackPosition } from "../../components/MidiPlaybackPosition";
 import { ProductionTrackAutomation } from "../../components/production/ProductionTrackAutomation";
 import { MixBakeStatusIndicator } from "../../components/MixBakeStatusIndicator";
 import { PlaybackTime } from "../../components/PlaybackTime";
@@ -121,7 +123,7 @@ type ProductionWorkspaceProps = {
   onExport: (format: "wav" | "flac" | "mp3") => Promise<void>;
   onImportUserAudio: () => Promise<void>;
   onAddMidiTrack?: () => void;
-  onEditMidiTrack?: (trackId: string, trackName: string, openVst3Settings?: boolean) => void;
+  onEditMidiTrack?: (trackId: string, trackName: string, openVst3Settings?: boolean, startSeconds?: number) => void;
   onAddActiveTake?: () => void;
   passage?: import("../../components/ClipTimeline").ClipPassageOptions;
   onSeparateClip?: (request: ClipSeparationRequest) => void;
@@ -647,6 +649,7 @@ export function ProductionWorkspace({
               />
             ) : null}
             {mixSettingsTrigger}
+            {studioMode && mix && <StudioAudioDiagnostics tracks={mix.tracks} />}
           </div>
         </div>
         {separateDisabledReason && (
@@ -891,7 +894,10 @@ export function ProductionWorkspace({
                   </div>
                 </div>
                 <div className="mix-master-wave">
-                  <Waveform
+                  {mix.tracks.length > 0 && mix.tracks.every(track => track.role.toLowerCase() === "midi")
+                    ? <MidiPlaybackPosition current={playback?.current ?? 0} duration={playback?.duration ?? 0}
+                      onSeek={playback?.ready ? playback.seek : undefined} />
+                    : <Waveform
                     peaks={playback?.mixPeaks ?? null}
                     progress={playback?.current ?? 0}
                     duration={playback?.duration ?? 0}
@@ -905,7 +911,7 @@ export function ProductionWorkspace({
                     }
                     ariaLabel={t("mix.master")}
                     onSeek={playback?.seek}
-                  />
+                  />}
                 </div>
                 {studioMode && (
                   <span className="studio-master-label">
@@ -1079,6 +1085,10 @@ export function ProductionWorkspace({
                     ]
                       .filter(Boolean)
                       .join(" ");
+                    const midiVoice = tr.role.toLowerCase() === "midi"
+                      ? scoreDocument?.voices.find(voice => voice.id === tr.id) : undefined;
+                    const midiInstrument = midiVoice?.vst3Instrument?.pluginName
+                      ?? t(`midi.program.${midiVoice?.instrumentProgram ?? "piano"}`);
                     return (
                       <Fragment key={tr.id}>
                       <div
@@ -1161,6 +1171,7 @@ export function ProductionWorkspace({
                               }}
                             />
                           ) : (
+                            <span className="production-track-identity">
                             <TruncatedTrackLabel
                               className="production-mix-track-label"
                               fullTitle={tr.name}
@@ -1176,8 +1187,10 @@ export function ProductionWorkspace({
                                 </>
                               )}
                             </TruncatedTrackLabel>
+                            {midiVoice && <span className="production-track-instrument" title={midiInstrument}>{midiInstrument}</span>}
+                            </span>
                           )}
-                          {studioMode && renamingTrackId !== tr.id && (
+                          {studioMode && !midiVoice && renamingTrackId !== tr.id && (
                             <button
                               type="button"
                               className="studio-track-rename"
@@ -1213,19 +1226,6 @@ export function ProductionWorkspace({
                               title={t("production.midi.openPianoRoll")}
                             >
                               <span aria-hidden="true">♬</span>
-                            </button>
-                          )}
-                          {studioMode && tr.role.toLowerCase() === "midi" && onConvertMidiTrackToAudio
-                            && scoreDocument?.voices.some(voice => voice.id === tr.id && voice.notes.length > 0) && (
-                            <button
-                              type="button"
-                              className="btn studio-track-convert"
-                              disabled={busy || convertingMidiTrackId === tr.id || tr.locked}
-                              aria-label={t("production.convert.midiToAudioNamed", { track: tr.name })}
-                              title={t("production.convert.midiToAudioNamed", { track: tr.name })}
-                              onClick={() => onConvertMidiTrackToAudio(tr.id)}
-                            >
-                              {convertingMidiTrackId === tr.id ? "…" : "A"}
                             </button>
                           )}
                         </div>
@@ -1375,6 +1375,18 @@ export function ProductionWorkspace({
                             }}
                             playbackStem={playbackSources?.stems.find((stem) => stem.trackId === tr.id)}
                             tempoBpm={form.tempoBpm}
+                            trackActions={studioMode && midiVoice ? <>
+                              <button type="button" className="btn" onClick={() => {
+                                setOpenTrackToolsId(null);
+                                setTrackNameDraft(tr.name);
+                                setRenamingTrackId(tr.id);
+                              }}>{t("mix.renameTrackNamed", { track: tr.name })}</button>
+                              {onConvertMidiTrackToAudio && midiVoice.notes.length > 0 && <button type="button" className="btn"
+                                disabled={busy || convertingMidiTrackId === tr.id || tr.locked} onClick={() => {
+                                  setOpenTrackToolsId(null);
+                                  onConvertMidiTrackToAudio(tr.id);
+                                }}>{t("production.convert.midiToAudioNamed", { track: tr.name })}</button>}
+                            </> : undefined}
                             onOpenMidiInstrument={tr.role === "midi" && onEditMidiTrack
                               ? () => onEditMidiTrack(tr.id, tr.name, true)
                               : undefined}

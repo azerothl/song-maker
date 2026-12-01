@@ -96,7 +96,7 @@ export type ClipPassageOptions = {
 
 type Props = {
   scoreDocument?: ScoreDocument | null;
-  onEditMidiTrack?: (trackId: string, trackName: string) => void;
+  onEditMidiTrack?: (trackId: string, trackName: string, openVst3Settings?: boolean, startSeconds?: number) => void;
   onTranscribeClip?: (track: MixTrack) => void;
   clipActionsBusy?: boolean;
   passage?: ClipPassageOptions;
@@ -1183,7 +1183,14 @@ export function ClipTimeline({
                     aria-label={`${t("production.midi.openPianoRoll")} — ${tr.name} (${voice.notes.length} MIDI)`}
                     aria-description={onSeparateClip ? t("clipSeparation.midi") : undefined}
                     title={onSeparateClip ? t("clipSeparation.midi") : undefined}
-                    onClick={() => onEditMidiTrack?.(tr.id, tr.name)}
+                    onClick={event => {
+                      const bounds = event.currentTarget.getBoundingClientRect();
+                      const firstNote = voice.notes.reduce((first, note) => Math.min(first, note.startTick), Infinity);
+                      const start = event.detail > 0 && bounds.width > 0
+                        ? Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)) * noteEndMs / 1000
+                        : scoreTicksToSeconds(scoreDocument!, firstNote);
+                      onEditMidiTrack?.(tr.id, tr.name, false, start);
+                    }}
                     style={{ left: 0, width: `${Math.min(100, noteEndMs / timelineMs * 100)}%`, background: withAlpha(color, 0.22), color }}>
                     <svg viewBox="0 0 1000 128" preserveAspectRatio="none" width="100%" height="100%" aria-hidden="true">
                       {voice.notes.map(note => <rect key={note.id}

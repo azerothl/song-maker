@@ -67,6 +67,12 @@ describe("piano roll focus (virtualisation)", () => {
         assert.ok(probe.accessibleName);
         assert.match(probe.pressed ?? "", /^(true|false)$/);
         assert.equal(probe.selectedAttribute, null);
+        await page.goto(captureBaseUrl(PORT, "piano-roll-a11y-capture.html"), { waitUntil: "domcontentloaded" });
+        const note = page.locator(".piano-note").first();
+        await note.press("Enter");
+        assert.equal(await note.getAttribute("aria-pressed"), "true");
+        await note.press("Shift+Space");
+        assert.equal(await note.getAttribute("aria-pressed"), "false");
       });
     },
   );

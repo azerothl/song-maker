@@ -919,10 +919,41 @@ fn export_audio_inner(
 pub fn export_pcm_audio(
     state: tauri::State<'_, AppState>,
     app: tauri::AppHandle,
-    id: String,
-    req: ExportPcmRequest,
+    request: tauri::ipc::Request<'_>,
 ) -> Result<String, String> {
-    super::with_profile_export_busy(&state, || export_pcm_audio_inner(app, id, req))
+    use tauri::ipc::InvokeBody;
+    #[derive(serde::Deserialize)]
+    struct PcmExport {
+        id: String,
+        req: ExportPcmRequest,
+    }
+
+    let payload: PcmExport = match request.body() {
+        InvokeBody::Json(value) => {
+            serde_json::from_value(value.clone()).map_err(|error| error.to_string())?
+        }
+        InvokeBody::Raw(bytes) => {
+            // Four little-endian bytes give the metadata length, followed by JSON and raw PCM.
+            let Some(length) = bytes
+                .get(..4)
+                .and_then(|prefix| <[u8; 4]>::try_from(prefix).ok())
+            else {
+                return Err("En-tête d’export PCM incomplet.".into());
+            };
+            let header_len = u32::from_le_bytes(length) as usize;
+            if header_len > 16_384 || header_len >= bytes.len() - 4 {
+                return Err("En-tête d’export PCM invalide.".into());
+            }
+            let (header, pcm) = bytes[4..].split_at(header_len);
+            let mut export: PcmExport =
+                serde_json::from_slice(header).map_err(|error| error.to_string())?;
+            export.req.pcm_le = pcm.to_vec();
+            export
+        }
+    };
+    super::with_profile_export_busy(&state, || {
+        export_pcm_audio_inner(app, payload.id, payload.req)
+    })
 }
 
 fn export_pcm_audio_inner(

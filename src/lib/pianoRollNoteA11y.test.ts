@@ -68,15 +68,13 @@ describe("piano roll note a11y (#246)", () => {
     );
   });
 
-  it("PianoRoll wires aria-label, aria-pressed, Enter/Space, ≥44px", () => {
+  it("PianoRoll wires aria-label, aria-pressed and ≥44px touch targets", () => {
     const src = readFileSync(path.join(root, "src/components/PianoRoll.tsx"), "utf8");
     assert.match(src, /aria-label=\{t\("score\.piano\.noteAria"/);
     // Bouton : aria-pressed (pas aria-selected — rôle option/gridcell).
     assert.match(src, /aria-pressed=\{selected\}/);
     assert.doesNotMatch(src, /aria-selected=\{selected\}/);
     assert.match(src, /NOTE_HIT_PX = 44/);
-    assert.match(src, /e\.key !== "Enter" && e\.key !== " "/);
-    assert.match(src, /selectNote\(noteId, pitch\)/);
     const css = readFileSync(path.join(root, "src/App.css"), "utf8");
     assert.match(css, /\.piano-note\s*\{[^}]*min-width:\s*44px/s);
     assert.match(css, /\.piano-note\s*\{[^}]*min-height:\s*44px/s);

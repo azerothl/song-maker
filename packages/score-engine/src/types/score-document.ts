@@ -64,8 +64,20 @@ export type NoteEvent = {
   /** MIDI pitch 0..127. */
   pitch: number;
   velocity: number;
+  /** Zero-based MIDI channel, when captured from MIDI. */
+  channel?: number;
   tieStart?: boolean;
   tieEnd?: boolean;
+};
+
+export type MidiControllerEvent = {
+  id: string;
+  tick: number;
+  /** Zero-based MIDI channel. */
+  channel: number;
+  kind: "modulation" | "sustain" | "pitchBend";
+  /** CC range 0–127, pitch bend range 0–16383 (8192 at rest). */
+  value: number;
 };
 
 /** VST3 instrument assigned to a score voice and rendered through MIDI. */
@@ -81,6 +93,7 @@ export type ScoreVoice = {
   name: string;
   role: ScoreVoiceRole;
   notes: NoteEvent[];
+  midiControllers?: MidiControllerEvent[];
   /** Explicit Ins/Vocal (or extra ABC name) for export (§7.6, #340). */
   abcVoice?: AbcVoiceTarget;
   /** Audio arrangement track this editable transcription came from. */

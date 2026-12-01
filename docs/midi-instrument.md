@@ -33,6 +33,59 @@ Réglage : Paramètres → Système → Latence audio, ou panneau instrument sou
 2. Clavier MIDI → monitoring + **Enregistrer** (quantifié ou libre) → notes ajoutées à la voix active.
 3. Export MIDI / ABC inchangés ; pas de remplacement des données d’origine par un WAV rendu.
 
+## Édition MIDI dans Studio
+
+Ouvrir la région MIDI ou le piano roll de la piste. La grille utilise toute la largeur du panneau lorsque les réglages de l’instrument sont repliés. Le bandeau permet de redimensionner ou d’agrandir l’éditeur, de lancer la lecture, d’isoler la piste et de boucler entre sa première et sa dernière note.
+
+- Tracer un rectangle sur la grille ou utiliser Maj-clic ou Maj-Entrée pour compléter la sélection. Les flèches déplacent ou transposent les notes sélectionnées. Alt-flèche horizontale règle leur durée.
+- Copier, coller et dupliquer depuis la barre d’édition ou avec Ctrl+C, Ctrl+V et Ctrl+D. Le champ de position accepte un nombre de ticks. Annuler et rétablir concernent les notes de la piste active.
+- Ouvrir **Vélocité** pour régler une note à la souris ou avec les flèches verticales. Le champ de vélocité s’applique à la sélection. La quantification propose une subdivision, une intensité, et le choix des débuts, des fins ou des deux.
+- Les **Pistes de référence** superposent leurs notes en pointillés à leur position dans l’arrangement. Les commandes d’édition s’appliquent à la piste active.
+
+Sous Windows, le piano roll envoie ses notes de préécoute à l’instrument VST3 chargé pour la lecture de Studio. Il utilise la vélocité de la note. Si le graphe natif ou le plug-in ne répond pas, l’éditeur indique que le son de secours vient de l’instrument intégré.
+
+## Contrôleurs MIDI
+
+L’entrée MIDI, les projets et les fichiers MIDI conservent la modulation (CC1), la pédale de sustain (CC64) et le pitch bend avec leur canal, leur position et leur valeur. Dans **Contrôleurs MIDI**, choisir le type d’événement, puis sélectionner un point pour en modifier la position, le canal ou la valeur.
+
+La lecture et le rendu VST3 transmettent les contrôleurs au plug-in. La réponse dépend des contrôleurs que l’instrument mappe. Le moteur natif relâche les notes et réinitialise ces contrôleurs à la pause et au repositionnement, puis reprend les valeurs qui précèdent la nouvelle position lors de la lecture. L’instrument intégré joue les notes et leur vélocité. Les contrôleurs restent disponibles à l’édition et à l’export MIDI.
+
+## Latence des inserts et charge audio native
+
+Les effets VST3 qui déclarent un délai de traitement sont compensés à l’export. Le moteur temps réel prépare les inserts avant de restituer le premier bloc au démarrage ou au repositionnement. Les délais de plusieurs inserts actifs s’additionnent. La compensation utilise jusqu’à deux secondes de délai déclaré par piste en lecture. Le retour direct de la prise conserve le délai de l’interface et de ses effets.
+
+**Charge audio** dans Studio affiche la fréquence de sortie Windows, les trames observées par rappel du pilote et le bloc de traitement du moteur. La charge compare le temps de calcul au budget du bloc. Les compteurs distinguent les dépassements de budget, les erreurs du moteur et les erreurs signalées par le pilote. Ces valeurs couvrent le moteur VST3 natif et la remise à zéro des compteurs est accessible dans le panneau.
+
+## Validation Windows
+
+Le scénario du ticket [#483](https://github.com/azerothl/song-maker/issues/483) a été rejoué avec Odin2, 72 notes par piste et un tempo de 120 BPM. Le chronomètre couvre l’appel d’export jusqu’au fichier final. Les nombres sont les médianes de quatre essais après un rendu de chauffe.
+
+| Pistes | Référence Song Maker | Nouveau rendu | Plage des nouveaux essais |
+|---:|---:|---:|---:|
+| 1 | 3,84 s | 1,87 s | 1,86–1,90 s |
+| 4 | 8,11 s | 2,26 s | 2,22–2,34 s |
+| 8 | 12,31 s | 3,67 s | 3,60–3,74 s |
+
+Les WAV de 12 secondes contiennent 576 000 trames stéréo à 48 kHz en PCM 24 bits. La première note est présente dans les 50 premières millisecondes. Le transfert binaire du mix et des pistes évite l’encodage des échantillons en tableaux JSON. Le rendu MIDI hors ligne traite jusqu’à quatre petits rendus VST3 en parallèle, chacun dans son processus isolé.
+
+Un export mixte avec une piste audio, Odin2, un insert de piste et un insert master produit un WAV valide de même durée et format. Un second essai avec un instrument manquant a conservé le fichier du premier export à l’identique.
+
+Le rendu PCM d’Odin2 a également été comparé avant et après sur les 12 secondes, queues comprises, avec les paramètres par défaut, un réglage de volume, un état sauvegardé et cet état suivi d’un remplacement du réglage de volume. Les trois réglages modifient le signal par rapport au défaut. Pour chacun des quatre cas, le rendu reste identique échantillon par échantillon entre les deux versions.
+
+Sur trois impulsions à 48 kHz, le décalage résiduel à l’export est de zéro échantillon avec Linear Phase EQ v6, deux instances de cet effet en série et Classic Multi Band Limiter v6. Avant compensation, les décalages respectifs étaient de 19, 38 et 65 échantillons.
+
+Sur la sortie Windows à 96 kHz, les essais de lecture avec 1, 4 et 8 Odin2 ont relevé des pics de charge par bloc de 7,4 %, 21,4 % et 45,9 %, sans dépassement de budget ni erreur signalée pendant ces fenêtres. Le rappel observé du pilote comptait 960 trames (10 ms). La préécoute à l’arrêt et pendant la lecture, le repositionnement et la remise à zéro des compteurs ont été exercés. Un graphe mixte a également joué deux inserts en série et repris après repositionnement et bypass. Le test automatisé de surcharge impose un traitement de 14 ms pour un budget de 10 ms.
+
+Sur Windows, le surcoût des compteurs dans la boucle CPU est de 0,117, 0,290 et 0,533 µs par bloc pour 1, 4 et 8 pistes. À huit pistes, cela représente 0,010 % du budget d’un bloc de 512 trames à 96 kHz. La médiane est issue de sept comparaisons avec et sans compteurs, sur 400 000 blocs par essai et avec les optimisations Rust activées. La mesure isole le chronométrage et les compteurs du moteur. Le bouclage physique de la sortie et un clavier MIDI matériel restent à vérifier.
+
+À 1024 × 700 et 1440 × 900, une session de 3 000 notes par piste a permis de vérifier l’ouverture, les pistes de référence, la sélection multiple et l’annulation dans les deux modes d’affichage de l’éditeur. Inspecteur replié, la grille passe de 649 à 963 px à 1024 px et de 906 à 1 223 px à 1440 px. Un second essai a vérifié la vélocité et la quantification sur deux notes, l’édition du pitch bend, l’enregistrement de messages MIDI simulés et la relecture du projet sauvegardé. Le rendu PCM d’Odin2 a confirmé la variation de hauteur et le sustain.
+
+Sur un projet Odin2 de 12 secondes, le redimensionnement, le solo, la lecture et le retour de boucle ont été déclenchés dans Studio. Le curseur MIDI a suivi le transport après le repositionnement et le retour au début de la boucle. Le repère du piano roll était visible pendant la lecture.
+
+À 1024 × 700, un projet de trois pistes a confirmé les positions de deux références décalées, le zoom et la position horizontale lors du changement de piste. Le copier-coller a conservé les positions relatives, les hauteurs et les vélocités de deux notes. L’annulation et le rétablissement ont été exercés dans le panneau inférieur et en mode agrandi. La réouverture a conservé le passage collé et les autres voix.
+
+Dans l’application Windows, un fichier MIDI à deux tempos a été importé, exporté et réimporté. Le canal, les positions et les valeurs des trois types de contrôleurs ont été conservés. Une lecture native avec Odin2 a avancé sans erreur avec les événements issus de ce fichier.
+
 ## Hors périmètre
 
 Les instruments VST3 sous Windows sont pris en charge dans Production (PR #402 et #406) ; les éditeurs natifs et effets audio utilisent un hôte distinct. AU/macOS reste hors du périmètre.

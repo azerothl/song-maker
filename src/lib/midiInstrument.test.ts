@@ -12,6 +12,7 @@ describe("midiInput", () => {
       type: "noteon",
       pitch: 60,
       velocity: 100,
+      channel: 0,
       timeStamp: 1,
     });
     const offVel = parseMidiMessage(Uint8Array.of(0x90, 60, 0), 2);
@@ -20,8 +21,18 @@ describe("midiInput", () => {
     assert.equal(off?.type, "noteoff");
   });
 
-  it("ignores non-note messages", () => {
+  it("preserves MIDI channel and values for modulation, sustain and pitch bend", () => {
+    assert.deepEqual(parseMidiMessage(Uint8Array.of(0xb4, 1, 100), 1),
+      { type: "controller", kind: "modulation", channel: 4, value: 100, timeStamp: 1 });
+    assert.deepEqual(parseMidiMessage(Uint8Array.of(0xbf, 64, 0), 2),
+      { type: "controller", kind: "sustain", channel: 15, value: 0, timeStamp: 2 });
+    assert.deepEqual(parseMidiMessage(Uint8Array.of(0xe2, 0x7f, 0x40), 3),
+      { type: "controller", kind: "pitchBend", channel: 2, value: 8319, timeStamp: 3 });
+  });
+
+  it("ignores unsupported and incomplete messages", () => {
     assert.equal(parseMidiMessage(Uint8Array.of(0xb0, 7, 100), 0), null);
+    assert.equal(parseMidiMessage(Uint8Array.of(0xb0, 64), 0), null);
   });
 });
 

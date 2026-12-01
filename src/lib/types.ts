@@ -1,3 +1,5 @@
+import type { MidiControllerEvent } from "@song-maker/score-engine";
+
 export type KeySig = { tonic: string; mode: string };
 export type Meter = { numerator: number; denominator: number };
 
@@ -210,7 +212,8 @@ export type Vst3RealtimePlaybackTrack = {
     parameters: Record<string, number>;
     stateB64?: string;
   } | null;
-  notes: { startSeconds: number; endSeconds: number; pitch: number; velocity: number }[];
+  notes: { startSeconds: number; endSeconds: number; pitch: number; velocity: number; channel?: number }[];
+  controllers?: (Pick<MidiControllerEvent, "kind" | "channel" | "value"> & { seconds: number })[];
 };
 
 export type Vst3RealtimePlaybackConfig = {
@@ -228,6 +231,17 @@ export type Vst3RealtimePlaybackStatus = {
   renderError: boolean;
   currentSeconds: number;
   playing: boolean;
+  diagnostics?: {
+    callbackFrames: number;
+    blockFrames: number;
+    measuredBlocks: number;
+    averageLoadPermille: number;
+    peakLoadPermille: number;
+    overBudgetBlocks: number;
+    graphErrors: number;
+    driverErrors: number;
+    trackPeakMicros: [string, number][];
+  } | null;
 };
 
 export type Vst3RealtimeMonitorConfig = {
@@ -326,7 +340,10 @@ export type Vst3MidiNote = {
   endFrame: number;
   pitch: number;
   velocity: number;
+  channel?: number;
 };
+
+export type Vst3MidiControllerFrame = Pick<MidiControllerEvent, "kind" | "channel" | "value"> & { frame: number };
 
 export type MixDoc = {
   schema: string;

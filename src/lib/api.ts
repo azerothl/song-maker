@@ -1,4 +1,4 @@
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import type { PortablePackagePlan } from "./projectPackage";
 import type { ProfilesState, ProfileSummary } from "./profilesTypes";
 import type { UserLibrary } from "./userLibrary";
@@ -35,6 +35,7 @@ import type {
   Vst3CatalogEntry,
   Vst3PluginDescription,
   Vst3MidiNote,
+  Vst3MidiControllerFrame,
   Vst3ProcessedPcm,
   Vst3RealtimePlaybackConfig,
   Vst3RealtimePlaybackStatus,
@@ -139,7 +140,8 @@ export const api = {
     sampleRate: number;
     renderFrames: number;
     midiNotes: Vst3MidiNote[];
-  }) => invoke<number[]>("vst3_render_midi_pcm", {
+    midiControllers?: Vst3MidiControllerFrame[];
+  }) => invoke<ArrayBuffer>("vst3_render_midi_pcm", {
     ...request, pluginStateB64: request.pluginStateB64 ?? null,
   }),
   vst3RenderMidiToMixTrack: (request: {
@@ -186,6 +188,10 @@ export const api = {
   vst3RealtimeStop: () => invoke<void>("vst3_realtime_stop"),
   vst3RealtimeStatus: () =>
     invoke<Vst3RealtimePlaybackStatus | null>("vst3_realtime_status"),
+  vst3RealtimeDiagnostics: (enabled: boolean, reset = false) =>
+    invoke<void>("vst3_realtime_diagnostics", { enabled, reset }),
+  vst3RealtimePreviewNote: (trackId: string, pluginPath: string, pitch: number | null, velocity?: number) =>
+    invoke<boolean>("vst3_realtime_preview_note", { trackId, pluginPath, pitch, velocity: velocity ?? null }),
   vst3MonitorConfigure: (config: Vst3RealtimeMonitorConfig) =>
     invoke<Vst3RealtimeMonitorStatus>("vst3_monitor_configure", { config }),
   vst3MonitorStop: () => invoke<void>("vst3_monitor_stop"),
@@ -463,7 +469,7 @@ export const api = {
     id: string,
     req: {
       format: "wav" | "flac" | "mp3";
-      pcmLe: number[];
+      pcmLe: number[] | Uint8Array;
       sampleRate: number;
       channels: number;
       peakTrimDb: number;
@@ -474,24 +480,28 @@ export const api = {
       bitrateKbps?: 128 | 192 | 320;
       pack?: "folder" | "zip";
     },
-  ) =>
-    invoke<string>("export_pcm_audio", {
+  ) => {
+    const { pcmLe, ...metadata } = req;
+    const exportJson = () => invoke<string>("export_pcm_audio", {
       id,
       req: {
-        format: req.format,
+        ...metadata,
         destination: null,
-        pcmLe: req.pcmLe,
-        sampleRate: req.sampleRate,
-        channels: req.channels,
-        peakTrimDb: req.peakTrimDb,
-        renderPath: req.renderPath,
-        matchMode: req.matchMode,
-        fileStem: req.fileStem ?? null,
-        bitDepth: req.bitDepth ?? null,
-        bitrateKbps: req.bitrateKbps ?? null,
-        pack: req.pack ?? null,
+        pcmLe: Array.isArray(pcmLe) ? pcmLe : Array.from(pcmLe),
       },
-    }),
+    });
+    if (!isTauri() || import.meta.env?.VITE_CAPTURE) return exportJson();
+
+    const header = new TextEncoder().encode(JSON.stringify({
+      id, req: { ...metadata, destination: null, pcmLe: [] },
+    }));
+    if (header.length > 16_384) return exportJson();
+    const packet = new Uint8Array(4 + header.length + pcmLe.length);
+    new DataView(packet.buffer).setUint32(0, header.length, true);
+    packet.set(header, 4);
+    packet.set(pcmLe, 4 + header.length);
+    return invoke<string>("export_pcm_audio", packet);
+  },
   saveProductionOverlay: (id: string, mixId: string, overlay: unknown) =>
     invoke<void>("save_production_overlay", { id, mixId, overlay }),
   loadStudioAssistantHistory: (id: string) =>

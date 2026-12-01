@@ -31,6 +31,8 @@ import { RemoteGenerateConfirm } from "../components/RemoteGenerateConfirm";
 import { SeparationAgainConfirmDialog } from "../components/SeparationAgainConfirmDialog";
 import { ScoreWorkspace } from "./song/ScoreWorkspace";
 import { StudioMidiTrackEditor } from "../components/StudioMidiTrackEditor";
+import { scoreSecondsToTicks } from "../lib/scoreTiming";
+import type { CSSProperties } from "react";
 import { t } from "../ui/i18n";
 import { useAppStore } from "../store/appStore";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -182,6 +184,8 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
   const [midiEditorVst3Request, setMidiEditorVst3Request] = useState(0);
   const [midiEditorExpanded, setMidiEditorExpanded] = useState(false);
   const [midiEditorTrackName, setMidiEditorTrackName] = useState<string | null>(null);
+  const [midiEditorStartSeconds, setMidiEditorStartSeconds] = useState<number>();
+  const [midiDockHeight, setMidiDockHeight] = useState(55);
   const midiEditorCloseRef = useRef<HTMLButtonElement>(null);
   const midiEditorReturnFocusRef = useRef<HTMLElement | null>(null);
   const [batchOpen, setBatchOpen] = useState(false);
@@ -239,6 +243,14 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
       : null;
   }, [mix, midiTrackMix, project, scoreDocument]);
   const displayedMix = scoreMidiFallbackMix ?? midiTrackMix ?? mix;
+  const midiEditorTracks = useMemo(() => displayedMix?.tracks.filter(track => track.role.toLowerCase() === "midi") ?? [], [displayedMix]);
+  const midiEditorTrackIds = useMemo(() => midiEditorTracks.map(track => track.id), [midiEditorTracks]);
+  const midiEditorTrack = midiEditorTracks.find(track => track.id === midiEditorVoiceId);
+  const midiEditorVoice = scoreDocument?.voices.find(voice => voice.id === midiEditorVoiceId);
+  const midiEditorInstrumentName = midiEditorVoice?.vst3Instrument?.pluginName
+    ?? t("production.midi.previewOnboard", { program: t(`midi.program.${midiEditorVoice?.instrumentProgram ?? "piano"}`) });
+  const midiIsDocked = screen === "studio" && workspace === "production" && !midiEditorExpanded;
+  const midiEditorOpen = Boolean(midiEditorVoiceId && scoreDocument);
   const [mixSavedAt, setMixSavedAt] = useState<Date | null>(null);
   const [recordOpen, setRecordOpen] = useState(false);
   const [regenGateOpen, setRegenGateOpen] = useState(false);
@@ -378,9 +390,10 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
     if (project) await refreshStudioProject();
   }
 
-  function onEditMidiTrack(trackId: string, trackName: string, openVst3Settings = false) {
-    midiEditorReturnFocusRef.current = document.activeElement as HTMLElement | null;
+  function onEditMidiTrack(trackId: string, trackName: string, openVst3Settings = false, startSeconds?: number) {
+    if (!midiEditorVoiceId) midiEditorReturnFocusRef.current = document.activeElement as HTMLElement | null;
     setMidiEditorExpanded(false);
+    setMidiEditorStartSeconds(startSeconds);
     setMidiEditorVoiceId(trackId);
     setMidiEditorTrackName(trackName);
     if (openVst3Settings) setMidiEditorVst3Request((request) => request + 1);
@@ -622,29 +635,33 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
 
   const closeMidiEditor = () => {
     setMidiEditorVoiceId(null);
+    setMidiEditorStartSeconds(undefined);
     setMidiEditorVst3Request(0);
     setMidiEditorExpanded(false);
+    requestAnimationFrame(() => {
+      midiEditorReturnFocusRef.current?.focus();
+      midiEditorReturnFocusRef.current = null;
+    });
   };
 
   useEffect(() => {
-    if (!midiEditorVoiceId) return;
-    const dockedInStudio =
-      screen === "studio" && workspace === "production" && !midiEditorExpanded;
+    if (!midiEditorOpen) return;
     const previousOverflow = document.body.style.overflow;
-    if (!dockedInStudio) document.body.style.overflow = "hidden";
-    requestAnimationFrame(() => midiEditorCloseRef.current?.focus());
+    if (!midiIsDocked) document.body.style.overflow = "hidden";
+    const focus = requestAnimationFrame(() => midiEditorCloseRef.current?.focus());
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.defaultPrevented) return;
+      if (event.key === "Escape" && (!midiIsDocked || (event.target as Element | null)?.closest(".studio-midi-dock"))) {
         event.preventDefault();
         closeMidiEditor();
         return;
       }
-      if (dockedInStudio || event.key !== "Tab") return;
+      if (midiIsDocked || event.key !== "Tab") return;
       const dialog = document.querySelector<HTMLElement>(".studio-midi-editor");
       if (!dialog) return;
       const focusable = Array.from(
         dialog.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          'button:not([disabled]), input:not([disabled]), select:not([disabled]), summary, textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
         ),
       ).filter((element) => element.offsetParent !== null);
       if (!focusable.length) return;
@@ -660,12 +677,11 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
     };
     document.addEventListener("keydown", onKeyDown);
     return () => {
-      if (!dockedInStudio) document.body.style.overflow = previousOverflow;
+      cancelAnimationFrame(focus);
+      if (!midiIsDocked) document.body.style.overflow = previousOverflow;
       document.removeEventListener("keydown", onKeyDown);
-      midiEditorReturnFocusRef.current?.focus();
-      midiEditorReturnFocusRef.current = null;
     };
-  }, [midiEditorVoiceId, midiEditorExpanded, screen, workspace]);
+  }, [midiEditorOpen, midiIsDocked]);
 
   function selectWorkspace(next: SongWorkspace) {
     setWorkspace(next);
@@ -1690,96 +1706,58 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
         )}
       </div>
 
-      {midiEditorVoiceId &&
-        scoreDocument &&
-        screen === "studio" &&
-        workspace === "production" &&
-        !midiEditorExpanded && (
-        <section className="studio-midi-dock" aria-labelledby="studio-midi-dock-title">
-          <header className="studio-midi-dock-header">
-            <div className="studio-midi-dock-track">
-              <span className="studio-midi-editor-eyebrow">
-                {t("production.addTrack.midi")}
-              </span>
-              <h2 id="studio-midi-dock-title">
-                {midiEditorTrackName ?? t("production.midi.editorTitle")}
-              </h2>
-              <span className="studio-midi-editor-state" role="status">
-                {displayedMix?.tracks.some((track) => track.id === midiEditorVoiceId)
-                  ? t("production.midi.inArrangement")
-                  : t("production.midi.addingToArrangement")}
-              </span>
-            </div>
-            <button
-              type="button"
-              className="btn ghost studio-midi-dock-expand"
-              onClick={() => setMidiEditorExpanded(true)}
-            >
-              {t("production.midi.expand")}
-            </button>
-            <button
-              ref={midiEditorCloseRef}
-              type="button"
-              className="btn ghost studio-midi-dock-close"
-              onClick={closeMidiEditor}
-              aria-label={t("production.midi.close")}
-              title={t("production.midi.close")}
-            >
-              ×
-            </button>
-          </header>
-          <div className="studio-midi-dock-body">
-            <StudioMidiTrackEditor
-              projectId={project.id}
-              document={scoreDocument}
-              voiceId={midiEditorVoiceId}
-              onDocumentChange={setScoreDocument}
-              onProjectRefresh={refreshStudioProject}
-              onError={setError}
-              instrumentInspectorPosition="side"
-              vst3SettingsRequest={midiEditorVst3Request}
-            />
-          </div>
-        </section>
-      )}
-
-      {midiEditorVoiceId &&
-        scoreDocument &&
-        (midiEditorExpanded || !(screen === "studio" && workspace === "production")) && (
+      {midiEditorVoiceId && scoreDocument && (
         <div
-          className="studio-midi-editor-backdrop"
+          className={midiIsDocked ? "studio-midi-dock-wrapper" : "studio-midi-editor-backdrop"}
           role="presentation"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) closeMidiEditor();
+          style={{ "--midi-dock-size": midiDockHeight + "%" } as CSSProperties}
+          onMouseDown={event => {
+            if (!midiIsDocked && event.target === event.currentTarget) closeMidiEditor();
           }}
         >
           <section
-            className="studio-midi-editor"
-            role="dialog"
-            aria-modal="true"
+            className={midiIsDocked ? "studio-midi-dock" : "studio-midi-editor"}
+            role={midiIsDocked ? undefined : "dialog"}
+            aria-modal={midiIsDocked ? undefined : true}
             aria-labelledby="studio-midi-editor-title"
           >
-            <header className="studio-midi-editor-header">
-              <div>
-                <p className="studio-midi-editor-eyebrow">{t("production.addTrack.midi")}</p>
-                <h2 id="studio-midi-editor-title">{midiEditorTrackName ?? t("production.midi.editorTitle")}</h2>
-                <p className="studio-midi-editor-state" role="status">
-                  {displayedMix?.tracks.some((track) => track.id === midiEditorVoiceId)
-                    ? t("production.midi.inArrangement")
-                    : t("production.midi.addingToArrangement")}
-                </p>
+            <header className={midiIsDocked ? "studio-midi-dock-header" : "studio-midi-editor-header"}>
+              <div className="studio-midi-dock-track">
+                {midiEditorTracks.length > 1
+                  ? <select id="studio-midi-editor-title" aria-label={t("production.midi.track")}
+                    title={midiEditorTrackName ?? undefined} value={midiEditorVoiceId} onChange={event => {
+                      const track = midiEditorTracks.find(track => track.id === event.target.value);
+                      if (!track) return;
+                      setMidiEditorVoiceId(track.id);
+                      setMidiEditorTrackName(track.name);
+                      setMidiEditorStartSeconds(undefined);
+                      setMidiEditorVst3Request(0);
+                    }}>
+                    {midiEditorTracks.map(track => <option key={track.id} value={track.id}>{track.name}</option>)}
+                  </select>
+                  : <h2 id="studio-midi-editor-title" title={midiEditorTrackName ?? undefined}>
+                    {midiEditorTrackName ?? t("production.midi.editorTitle")}
+                  </h2>}
+                <span className="studio-midi-instrument-name" title={midiEditorInstrumentName}>
+                  {midiEditorInstrumentName}
+                </span>
               </div>
-              <button
-                ref={midiEditorCloseRef}
-                type="button"
-                className="btn"
-                onClick={closeMidiEditor}
-                aria-label={t("production.midi.close")}
-              >
-                {t("production.midi.close")}
+              {screen === "studio" && workspace === "production" && <>
+                {midiIsDocked && <input className="studio-midi-height" type="range"
+                  min={38} max={76} value={midiDockHeight}
+                  aria-label={t("production.midi.editorHeight")} aria-valuetext={midiDockHeight + " %"}
+                  onChange={event => setMidiDockHeight(Number(event.target.value))} />}
+                <button type="button" className="btn ghost studio-midi-dock-expand"
+                  onClick={() => setMidiEditorExpanded(value => !value)}>
+                  {t(midiIsDocked ? "production.midi.expand" : "production.midi.collapse")}
+                </button>
+              </>}
+              <button ref={midiEditorCloseRef} type="button" className="btn ghost studio-midi-dock-close"
+                onClick={closeMidiEditor} aria-label={t("production.midi.close")} title={t("production.midi.close")}>
+                <span aria-hidden="true">×</span>
               </button>
             </header>
-            <div className="studio-midi-editor-content">
+            <div className={midiIsDocked ? "studio-midi-dock-body" : "studio-midi-editor-content"}>
               <StudioMidiTrackEditor
                 projectId={project.id}
                 document={scoreDocument}
@@ -1789,6 +1767,15 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
                 onError={setError}
                 instrumentInspectorPosition="side"
                 vst3SettingsRequest={midiEditorVst3Request}
+                arrangementVoiceIds={midiEditorTrackIds}
+                initialTick={midiEditorStartSeconds === undefined ? undefined : scoreSecondsToTicks(scoreDocument, midiEditorStartSeconds)}
+                playback={playback}
+                solo={midiEditorTrack?.solo}
+                onToggleSolo={displayedMix && midiEditorTrack ? () => scheduleMixUpdate({
+                  ...displayedMix,
+                  tracks: displayedMix.tracks.map(track => track.id === midiEditorTrack.id
+                    ? { ...track, solo: !track.solo } : track),
+                }) : undefined}
               />
             </div>
           </section>

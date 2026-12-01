@@ -23,6 +23,7 @@ import {
   addNote,
   mergeScoreVoiceVst3InstrumentState,
   setScoreVoiceVst3Instrument,
+  replaceVoiceControllers,
   type ScoreDocument,
   type ScoreVst3Instrument,
 } from "../lib/score";
@@ -147,8 +148,9 @@ export function MidiInstrumentPanel({
   const vst3PreviewTokenRef = useRef(0);
   const previewSourceRef = useRef({});
   const recordStartRef = useRef<number | null>(null);
+  const recordVoiceIdRef = useRef<string | null>(null);
   const activeNotesRef = useRef(
-    new Map<number, { startTick: number; velocity: number }>(),
+    new Map<number, { startTick: number; velocity: number; pitch: number; channel: number }>(),
   );
   const docRef = useRef(document);
   const onChangeRef = useRef(onDocumentChange);
@@ -254,6 +256,9 @@ export function MidiInstrumentPanel({
   const selectedVoice =
     document.voices.find((voice) => voice.id === resolvedVoiceId) ?? null;
   const vst3Instrument = selectedVoice?.vst3Instrument;
+  useEffect(() => {
+    setProgram(selectedVoice?.instrumentProgram ?? "piano");
+  }, [resolvedVoiceId, selectedVoice?.instrumentProgram]);
 
   useEffect(() => {
     const synth = new SoftSynth({ latencySec: latencyMs / 1000 });
@@ -336,20 +341,35 @@ export function MidiInstrumentPanel({
         const synth = synthRef.current;
         if (!synth) return;
         const doc = docRef.current;
-        const vId = voiceIdRef.current;
+        const vId = recordVoiceIdRef.current;
+        const elapsed = (msg.timeStamp - (recordStartRef.current ?? msg.timeStamp)) / 1000;
+        if (msg.type === "controller") {
+          if (!recordingRef.current || !vId || recordStartRef.current === null) return;
+          const voice = doc.voices.find(item => item.id === vId);
+          if (!voice) return;
+          const next = replaceVoiceControllers(doc, vId, [
+            ...(voice.midiControllers ?? []),
+            { id: newNoteId(), channel: msg.channel, tick: quantizeSecondsToTick(elapsed, doc, 1),
+              kind: msg.kind, value: msg.value },
+          ]);
+          docRef.current = next;
+          onChangeRef.current(next);
+          return;
+        }
+        const noteKey = msg.channel * 128 + msg.pitch;
 
         if (msg.type === "noteon") {
           if (monitorRef.current || recordingRef.current) {
             void synth.noteOn(msg.pitch, msg.velocity);
           }
           if (recordingRef.current && recordStartRef.current != null && vId) {
-            const elapsed =
-              (performance.now() - recordStartRef.current) / 1000;
             const grid = quantizeRef.current ? QUANTIZE_TICKS : 1;
             const tick = quantizeSecondsToTick(elapsed, doc, grid);
-            activeNotesRef.current.set(msg.pitch, {
+            activeNotesRef.current.set(noteKey, {
               startTick: tick,
               velocity: msg.velocity,
+              pitch: msg.pitch,
+              channel: msg.channel,
             });
           }
           return;
@@ -357,13 +377,9 @@ export function MidiInstrumentPanel({
 
         synth.noteOff(msg.pitch);
         if (!recordingRef.current || !vId) return;
-        const active = activeNotesRef.current.get(msg.pitch);
+        const active = activeNotesRef.current.get(noteKey);
         if (!active) return;
-        activeNotesRef.current.delete(msg.pitch);
-        const elapsed =
-          recordStartRef.current != null
-            ? (performance.now() - recordStartRef.current) / 1000
-            : 0;
+        activeNotesRef.current.delete(noteKey);
         const grid = quantizeRef.current ? QUANTIZE_TICKS : 1;
         const endTick = quantizeSecondsToTick(elapsed, doc, grid);
         const durationTick = Math.max(
@@ -376,6 +392,7 @@ export function MidiInstrumentPanel({
           durationTick,
           pitch: msg.pitch,
           velocity: active.velocity,
+          channel: active.channel,
         });
         docRef.current = next;
         onChangeRef.current(next);
@@ -629,12 +646,13 @@ export function MidiInstrumentPanel({
     onError?.(null);
     activeNotesRef.current.clear();
     recordStartRef.current = performance.now();
+    recordVoiceIdRef.current = voiceIdRef.current;
     setRecording(true);
     setStatus(t("midi.recording"));
   }
 
   function stopRecord() {
-    const vId = voiceIdRef.current;
+    const vId = recordVoiceIdRef.current;
     if (vId) {
       let doc = docRef.current;
       const elapsed =
@@ -643,7 +661,7 @@ export function MidiInstrumentPanel({
           : 0;
       const grid = quantizeRef.current ? QUANTIZE_TICKS : 1;
       let changed = false;
-      for (const [pitch, active] of activeNotesRef.current) {
+      for (const active of activeNotesRef.current.values()) {
         const endTick = quantizeSecondsToTick(elapsed, doc, grid);
         const durationTick = Math.max(
           DEFAULT_NOTE_TICKS,
@@ -653,10 +671,11 @@ export function MidiInstrumentPanel({
           id: newNoteId(),
           startTick: active.startTick,
           durationTick,
-          pitch,
+          pitch: active.pitch,
           velocity: active.velocity,
+          channel: active.channel,
         });
-        synthRef.current?.noteOff(pitch);
+        synthRef.current?.noteOff(active.pitch);
         changed = true;
       }
       if (changed) {
@@ -666,6 +685,7 @@ export function MidiInstrumentPanel({
     }
     activeNotesRef.current.clear();
     recordStartRef.current = null;
+    recordVoiceIdRef.current = null;
     setRecording(false);
     setStatus(t("midi.recordDone"));
   }
@@ -764,7 +784,17 @@ export function MidiInstrumentPanel({
           <select
             value={program}
             disabled={sf2Presets.length > 0}
-            onChange={(e) => setProgram(e.target.value as InstrumentProgram)}
+            onChange={(e) => {
+              const next = e.target.value as InstrumentProgram;
+              setProgram(next);
+              if (!resolvedVoiceId || !onDocumentChange) return;
+              onDocumentChange({
+                ...document,
+                version: document.version + 1,
+                voices: document.voices.map(voice => voice.id === resolvedVoiceId
+                  ? { ...voice, instrumentProgram: next } : voice),
+              });
+            }}
           >
             {INSTRUMENT_PROGRAMS.map((p) => (
               <option key={p} value={p}>
