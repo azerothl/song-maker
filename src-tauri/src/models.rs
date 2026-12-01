@@ -956,6 +956,8 @@ pub struct PlaybackStem {
     pub name: String,
     pub track_id: String,
     pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isolation_original: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -128,8 +128,8 @@ function sumPeaks(tracks: TrackPeaks[], buckets = 600): Float32Array {
   return out;
 }
 
-async function fetchDecode(
-  ctx: AudioContext,
+export async function fetchDecode(
+  ctx: BaseAudioContext,
   absolutePath: string,
 ): Promise<AudioBuffer> {
   const url = convertFileSrc(absolutePath);

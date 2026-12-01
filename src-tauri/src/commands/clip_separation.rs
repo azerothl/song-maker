@@ -260,6 +260,13 @@ fn prepare_clip(folder: &Path, request: &SeparateMixClip) -> Result<ClipSeparati
         prepared.clip.offset_ms,
         prepared.clip.duration_ms,
     )?;
+    if request.model != "bandit_v2" {
+        resample_soxr(
+            &crop,
+            &prepared.staging.join("stems/original.wav"),
+            SAMPLE_RATE,
+        )?;
+    }
     let (path, rate) = if request.model == "bandit_v2" {
         ("stems/original.wav", SAMPLE_RATE)
     } else {

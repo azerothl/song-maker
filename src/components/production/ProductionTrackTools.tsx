@@ -7,10 +7,12 @@ import { ProductionTrackRoutingPopin } from "./ProductionTrackRoutingPopin";
 import { isVocalEffectEligibleTrack } from "../../lib/productionState";
 import { setTrackAutomationVisible } from "../../lib/productionTrackAutomationVisible";
 import { handleRovingTabListKeyDown } from "../../lib/rovingTabList";
-import type { MixDoc, MixTrack } from "../../lib/types";
+import type { MixDoc, MixTrack, PlaybackStem } from "../../lib/types";
 import { t } from "../../ui/i18n";
 
-type TrackTab = "fx" | "automation" | "routing" | "settings";
+import { IsolationPreview } from "./IsolationPreview";
+
+type TrackTab = "fx" | "automation" | "routing" | "settings" | "isolation";
 
 type Props = {
   track: MixTrack;
@@ -20,6 +22,7 @@ type Props = {
   onOpenChange: (open: boolean) => void;
   tempoBpm?: number | null;
   onOpenMidiInstrument?: () => void;
+  playbackStem?: PlaybackStem;
 };
 
 /**
@@ -35,6 +38,7 @@ export function ProductionTrackTools({
   onOpenChange,
   tempoBpm,
   onOpenMidiInstrument,
+  playbackStem,
 }: Props) {
   const btnRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
@@ -67,6 +71,18 @@ export function ProductionTrackTools({
     { id: "routing", label: t("production.track.tab.routing") },
     { id: "settings", label: t("production.track.tab.settings") },
   ];
+
+  if (track.aiSeparated || track.id.startsWith("trk-clip-")) {
+    tabs.push({ id: "isolation", label: t("production.isolation.title") });
+  }
+  const clip = track.clips[0];
+  const alignedClip = clip && track.clips.length === 1 && clip.takeActive !== false
+    && clip.offsetMs === 0 && clip.durationMs > 0
+    && (clip.processingEnabled === false || (!clip.followProjectTempo
+      && (clip.timeStretchRatio ?? 1) === 1 && (clip.pitchSemitones ?? 0) === 0));
+  const isolationPathsMatch = clip && playbackStem?.path.replace(/\\/g, "/")
+    .endsWith(`/${clip.sourcePath.replace(/\\/g, "/")}`);
+  const original = alignedClip && isolationPathsMatch ? playbackStem?.isolationOriginal : undefined;
 
   const title =
     tab === "routing"
@@ -196,6 +212,17 @@ export function ProductionTrackTools({
             />
           ) : null}
         </div>
+        {isOpen && tab === "isolation" && (
+          <div role="tabpanel" className="production-track-tabpanel"
+            aria-labelledby={`${tablistId}-isolation`}>
+            <IsolationPreview
+              key={JSON.stringify([playbackStem?.path, original, clip?.durationMs])}
+              stemPath={playbackStem?.path}
+              originalPath={original}
+              durationMs={clip?.durationMs ?? 0}
+            />
+          </div>
+        )}
       </AnchoredPopin>
     </>
   );

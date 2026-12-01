@@ -1373,6 +1373,7 @@ export function ProductionWorkspace({
                                 setOpenTrackToolsId(null);
                               }
                             }}
+                            playbackStem={playbackSources?.stems.find((stem) => stem.trackId === tr.id)}
                             tempoBpm={form.tempoBpm}
                             onOpenMidiInstrument={tr.role === "midi" && onEditMidiTrack
                               ? () => onEditMidiTrack(tr.id, tr.name, true)

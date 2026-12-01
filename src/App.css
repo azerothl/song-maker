@@ -13007,3 +13007,30 @@ details[open] > summary {
   min-height: 40px;
   height: auto;
 }
+
+.isolation-preview {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.isolation-preview-slider {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.25rem 0.6rem;
+}
+
+.isolation-preview-slider input {
+  grid-column: 1;
+  width: 100%;
+}
+
+.isolation-preview-slider output {
+  grid-column: 2;
+  min-width: 3ch;
+  font-variant-numeric: tabular-nums;
+}
+
+.isolation-preview > button {
+  justify-self: start;
+}
