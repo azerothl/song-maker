@@ -44,8 +44,8 @@
     },
     "news": {
       "eyebrow": "Installateur publié · v{version}",
-      "title": "Correctif de lecture VST3",
-      "body": "La v{version} utilise l’instrument VST3 affecté à la piste pour la préécoute MIDI et améliore sa détection.",
+      "title": "Correctif Syntronik 2",
+      "body": "La v{version} permet de charger Syntronik 2 directement comme instrument VST3 dans Studio sous Windows.",
       "whatsNew": "Lire les nouveautés",
       "setup": "Guide de configuration",
       "batch": "Structure du fichier batch"
@@ -299,7 +299,7 @@
     "eyebrow": "Song Maker v{version}",
     "title": "Télécharger Song Maker",
     "intro": "Choisissez la version prévue pour votre système. Le moteur audio et les modèles se téléchargent séparément pendant la configuration initiale.",
-    "whatsNew": "La v{version} corrige la préécoute et la lecture des instruments VST3 sous Windows.",
+    "whatsNew": "La v{version} corrige le plantage au chargement direct de Syntronik 2 en VST3 sous Windows.",
     "whatsNewCta": "Voir les nouveautés de la version",
     "setupCta": "Configuration",
     "batchCta": "Fichier batch JSON",
