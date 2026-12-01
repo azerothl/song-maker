@@ -215,10 +215,6 @@ export function AudioPlayer({
   }, [engine, scoreDocument, mix]);
 
   useEffect(() => {
-    engine.applyMix(mix);
-  }, [engine, mix]);
-
-  useEffect(() => {
     return subscribeProduction(() => {
       engine.scheduleProductionBake(mixRef.current);
     });

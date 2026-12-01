@@ -181,6 +181,7 @@ export async function invoke<T>(
         version: "1",
         category: "Instrument|Synth",
         audioInputs: 0,
+        hasMidiInput: true,
         audioOutputs: 1,
         parameters: [],
       } as T;

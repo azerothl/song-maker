@@ -79,6 +79,7 @@ pub struct Vst3PluginDescription {
     pub category: String,
     pub audio_inputs: u32,
     pub audio_outputs: u32,
+    pub has_midi_input: bool,
     pub parameters: Vec<Vst3ParameterInfo>,
 }
 
@@ -303,7 +304,8 @@ fn list_effect_plugins(
     {
         let mut effects = Vec::new();
         for plugin in vst3_list_plugins()? {
-            let Ok(description) = plugin_parameters(plugin.path.clone(), BTreeMap::new(), None)
+            let Ok(description) =
+                plugin_parameters(plugin.path.clone(), BTreeMap::new(), None, true)
             else {
                 continue;
             };
@@ -326,9 +328,15 @@ pub async fn vst3_plugin_parameters(
     path: String,
     parameters: BTreeMap<u32, f64>,
     plugin_state_b64: Option<String>,
+    metadata_only: Option<bool>,
 ) -> Result<Vst3PluginDescription, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        plugin_parameters(path, parameters, plugin_state_b64)
+        plugin_parameters(
+            path,
+            parameters,
+            plugin_state_b64,
+            metadata_only.unwrap_or(false),
+        )
     })
     .await
     .map_err(|error| error.to_string())?
@@ -338,10 +346,11 @@ fn plugin_parameters(
     path: String,
     parameters: BTreeMap<u32, f64>,
     plugin_state_b64: Option<String>,
+    metadata_only: bool,
 ) -> Result<Vst3PluginDescription, String> {
     #[cfg(not(windows))]
     {
-        let _ = (path, parameters, plugin_state_b64);
+        let _ = (path, parameters, plugin_state_b64, metadata_only);
         Err("L’hôte VST3 est actuellement disponible dans la version Windows.".into())
     }
 
@@ -351,7 +360,12 @@ fn plugin_parameters(
         let path = plugin_path_in_scan_roots(&path)?;
         let response = run_worker(
             WorkerRequest {
-                operation: "inspect".into(),
+                operation: if metadata_only {
+                    "inspect_metadata"
+                } else {
+                    "inspect"
+                }
+                .into(),
                 plugin_path: path.display().to_string(),
                 parameters,
                 sample_rate: 48_000,
@@ -651,7 +665,7 @@ fn run_worker_in_dir(
 
 #[cfg(windows)]
 fn worker_timeout(operation: &str) -> Duration {
-    if operation == "inspect" {
+    if matches!(operation, "inspect" | "inspect_metadata") {
         INSPECT_TIMEOUT
     } else {
         WORKER_TIMEOUT
@@ -691,6 +705,7 @@ mod worker_timeout_tests {
     #[test]
     fn plugin_inspection_uses_a_short_timeout() {
         assert_eq!(worker_timeout("inspect"), Duration::from_secs(8));
+        assert_eq!(worker_timeout("inspect_metadata"), Duration::from_secs(8));
         assert_eq!(worker_timeout("process"), Duration::from_secs(300));
     }
 
@@ -1129,34 +1144,39 @@ fn run_worker_request(request: WorkerRequest) -> Result<WorkerResponse, String> 
             .map_err(|e| format!("Restauration de l’état du plugin impossible : {e}"))?;
     }
 
-    let mut parameters = plugin
-        .get_parameters()
-        .map_err(|e| format!("Lecture des réglages du plugin impossible : {e}"))?
-        .into_iter()
-        .map(|p| {
-            let value = request.parameters.get(&p.id).copied().unwrap_or(p.value);
-            Vst3ParameterInfo {
-                id: p.id,
-                name: p.name,
-                value,
-                default_value: p.default,
-                unit: p.unit,
-                step_count: p.step_count,
-                can_automate: p.can_automate,
-                read_only: p.is_read_only,
-                bypass: p.is_bypass,
-                formatted_value: plugin
-                    .format_parameter(p.id, value)
-                    .unwrap_or_else(|_| format!("{value:.3}")),
+    if matches!(request.operation.as_str(), "inspect" | "inspect_metadata") {
+        let parameters = if request.operation == "inspect" {
+            let parameters = plugin
+                .get_parameters()
+                .map_err(|e| format!("Lecture des réglages du plugin impossible : {e}"))?;
+            if parameters.len() > MAX_PLUGIN_PARAMETER_COUNT {
+                return Err(format!(
+                    "Ce plugin expose plus de {MAX_PLUGIN_PARAMETER_COUNT} réglages VST3 pris en charge."
+                ));
             }
-        })
-        .collect::<Vec<_>>();
-    if parameters.len() > MAX_PLUGIN_PARAMETER_COUNT {
-        return Err(format!(
-            "Ce plugin expose plus de {MAX_PLUGIN_PARAMETER_COUNT} réglages VST3 pris en charge."
-        ));
-    }
-    if request.operation == "inspect" {
+            parameters
+                .into_iter()
+                .map(|p| {
+                    let value = request.parameters.get(&p.id).copied().unwrap_or(p.value);
+                    Vst3ParameterInfo {
+                        id: p.id,
+                        name: p.name,
+                        value,
+                        default_value: p.default,
+                        unit: p.unit,
+                        step_count: p.step_count,
+                        can_automate: p.can_automate,
+                        read_only: p.is_read_only,
+                        bypass: p.is_bypass,
+                        formatted_value: plugin
+                            .format_parameter(p.id, value)
+                            .unwrap_or_else(|_| format!("{value:.3}")),
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         return Ok(WorkerResponse {
             ok: true,
             error: None,
@@ -1168,6 +1188,7 @@ fn run_worker_request(request: WorkerRequest) -> Result<WorkerResponse, String> 
                 category: info.category,
                 audio_inputs: info.audio_inputs,
                 audio_outputs: info.audio_outputs,
+                has_midi_input: info.has_midi_input,
                 parameters,
             }),
             peak_trim_db: None,
@@ -1176,7 +1197,7 @@ fn run_worker_request(request: WorkerRequest) -> Result<WorkerResponse, String> 
         });
     }
     if request.operation == "render_midi" {
-        if info.audio_inputs != 0
+        if !info.has_midi_input
             || info.audio_outputs == 0
             || !info.category.to_lowercase().contains("instrument")
         {
@@ -1297,7 +1318,6 @@ fn run_worker_request(request: WorkerRequest) -> Result<WorkerResponse, String> 
     };
     std::fs::write(output_path, output)
         .map_err(|e| format!("Écriture du rendu VST3 impossible : {e}"))?;
-    parameters.clear();
     Ok(WorkerResponse {
         ok: true,
         error: None,
@@ -1493,6 +1513,13 @@ pub(crate) fn configure_audio_buses(
         plugin
             .set_bus_active(MediaType::Audio, BusDirection::Input, 0, true)
             .map_err(|error| format!("Activation de l’entrée audio VST3 impossible : {error}"))?;
+    } else if !requires_input {
+        if !plugin.info().has_midi_input {
+            return Err("Cet instrument VST3 ne reçoit pas de notes MIDI.".into());
+        }
+        plugin
+            .set_bus_active(MediaType::Event, BusDirection::Input, 0, true)
+            .map_err(|error| format!("Activation de l’entrée MIDI VST3 impossible : {error}"))?;
     }
     if !outputs.is_empty() {
         plugin

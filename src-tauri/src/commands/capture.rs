@@ -451,6 +451,11 @@ fn render_vst3_midi_wav(
         midi_notes,
         Vec::new(),
     )?;
+    if !pcm.chunks_exact(4).any(|sample| {
+        f32::from_le_bytes([sample[0], sample[1], sample[2], sample[3]]).abs() > 0.000_001
+    }) {
+        return Err("L’instrument VST3 ne produit aucun son. Ouvrez son éditeur, chargez un preset ou un instrument et vérifiez le canal MIDI de la piste.".into());
+    }
     crate::mix::write_interleaved_f32_wav(
         &pcm,
         crate::pins::SAMPLE_RATE,

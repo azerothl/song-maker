@@ -30,6 +30,7 @@ import {
   upsertSection,
 } from "../lib/score";
 import { SoftSynth, type InstrumentProgram } from "../lib/midiInstrument";
+import { renderVst3Audition } from "../lib/midiMixRender";
 import { midiPitchName } from "../lib/midiPitchName";
 import { movePianoNotes, quantizePianoNotes, replaceVoiceNotes } from "../lib/pianoRollEdits";
 import { t } from "../ui/i18n";
@@ -170,11 +171,13 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
   };
   const selectedNote = voice?.notes.find((n) => n.id === selectedId) ?? null;
   const auditionRef = useRef<SoftSynth | null>(null);
+  const auditionContext = useRef<AudioContext | null>(null);
+  const auditionAudio = useRef<AudioBufferSourceNode | null>(null);
   const auditionTimer = useRef<number | undefined>(undefined);
   const auditionToken = useRef(0);
   const auditionQueue = useRef(Promise.resolve());
-  const [previewFallback, setPreviewFallback] = useState(false);
-  const previewPluginPath = arrangementVoiceIds ? voice?.vst3Instrument?.pluginPath : undefined;
+  const previewInstrument = voice?.vst3Instrument;
+  const previewPluginPath = previewInstrument?.pluginPath;
   const scrollRef = useRef<HTMLDivElement>(null);
   const rollRef = useRef<HTMLDivElement>(null);
   const playhead = useRef<HTMLSpanElement>(null);
@@ -224,6 +227,8 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     return () => {
       window.clearTimeout(auditionTimer.current);
       void synth.dispose();
+      void auditionContext.current?.close();
+      auditionContext.current = null;
       auditionRef.current = null;
     };
   }, []);
@@ -232,26 +237,44 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     auditionToken.current += 1;
     window.clearTimeout(auditionTimer.current);
     auditionRef.current?.allNotesOff();
+    auditionAudio.current?.stop();
+    auditionAudio.current = null;
     if (voiceId && previewPluginPath && isTauriRuntime()) {
       void api.vst3RealtimePreviewNote(voiceId, previewPluginPath, null).catch(() => undefined);
     }
   }, [voiceId, previewPluginPath]);
 
-  function audition(pitch: number, velocity = 95) {
+  function audition(pitch: number, velocity = 95, channel = 0) {
     const synth = auditionRef.current;
     if (!synth) return;
     window.clearTimeout(auditionTimer.current);
     synth.allNotesOff();
+    auditionAudio.current?.stop();
+    auditionAudio.current = null;
     const token = ++auditionToken.current;
     const program: InstrumentProgram = voice?.instrumentProgram ?? "piano";
     auditionQueue.current = auditionQueue.current.then(async () => {
       if (token !== auditionToken.current) return;
-      const native = voiceId && previewPluginPath && isTauriRuntime()
-        ? await api.vst3RealtimePreviewNote(voiceId, previewPluginPath, pitch, velocity).catch(() => false)
-        : false;
-      if (token !== auditionToken.current) return;
-      setPreviewFallback(Boolean(previewPluginPath && !native));
-      if (native) return;
+      if (previewInstrument) {
+        const native = voiceId && arrangementVoiceIds && channel === 0 && isTauriRuntime()
+          ? await api.vst3RealtimePreviewNote(voiceId, previewInstrument.pluginPath, pitch, velocity).catch(() => false)
+          : false;
+        if (token !== auditionToken.current || native) return;
+        if (!isTauriRuntime()) throw new Error(t("production.midi.previewUnavailable"));
+        const context = (auditionContext.current ??= new AudioContext());
+        const buffer = await renderVst3Audition(context, previewInstrument, { pitch, velocity, channel });
+        if (token !== auditionToken.current) return;
+        const audio = context.createBufferSource();
+        audio.buffer = buffer;
+        audio.connect(context.destination);
+        audio.onended = () => {
+          audio.disconnect();
+          if (auditionAudio.current === audio) auditionAudio.current = null;
+        };
+        auditionAudio.current = audio;
+        audio.start();
+        return;
+      }
       synth.setProgram(program);
       await synth.noteOn(pitch, velocity);
       if (token !== auditionToken.current) {
@@ -259,7 +282,9 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
         return;
       }
       auditionTimer.current = window.setTimeout(() => synth.noteOff(pitch), 180);
-    }).catch(error => onError?.(String(error)));
+    }).catch(error => {
+      if (token === auditionToken.current) onError?.(error instanceof Error ? error.message : String(error));
+    });
   }
 
   useEffect(() => {
@@ -295,7 +320,6 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     };
   }, [voiceId, clearFocusedNote]);
   useEffect(() => {
-    setPreviewFallback(false);
     return stopAudition;
   }, [stopAudition]);
   const wasPlaying = useRef(transportPlaying);
@@ -519,7 +543,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     setSelectedId(next.has(note.id) ? note.id : ([...next].at(-1) ?? null));
     setPasteAt(note.startTick);
     setTransposeOffset(0);
-    audition(note.pitch, note.velocity);
+    audition(note.pitch, note.velocity, note.channel);
   }
 
   function onNotePointerDown(e: PointerEvent<HTMLButtonElement>, note: PianoNote) {
@@ -527,7 +551,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     if (!voice || e.button !== 0 || !e.isPrimary || e.shiftKey || e.ctrlKey || e.metaKey) return;
     const ids = selection.has(note.id) ? selection : new Set([note.id]);
     if (!selection.has(note.id)) selectNote(note);
-    else audition(note.pitch, note.velocity);
+    else audition(note.pitch, note.velocity, note.channel);
     const target = e.currentTarget;
     const pointerId = e.pointerId;
     target.setPointerCapture(pointerId);
@@ -552,7 +576,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
       const moved = movePianoNotes(voice.notes, ids, ticks, semitones);
       editNotes(moved);
       const result = moved.find(item => item.id === note.id);
-      if (result && result.pitch !== note.pitch) audition(result.pitch, result.velocity);
+      if (result && result.pitch !== note.pitch) audition(result.pitch, result.velocity, result.channel);
     };
     const options = { signal: controller.signal };
     target.addEventListener("pointermove", onMove, options);
@@ -1123,7 +1147,6 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
       {referenceVoices.length > 0 && <div className="piano-reference-legend">
         {t("production.midi.referenceLegend", { names: referenceVoices.map(v => v.name).join(", ") })}
       </div>}
-      {previewFallback && <small role="status">{t("production.midi.previewFallback")}</small>}
 
       <div ref={scrollRef} className="piano-scroll">
         <div
