@@ -102,11 +102,13 @@ export const api = {
     path: string,
     parameters: Record<string, number> = {},
     pluginStateB64?: string,
+    metadataOnly = false,
   ) =>
     invoke<Vst3PluginDescription>("vst3_plugin_parameters", {
       path,
       parameters,
       pluginStateB64: pluginStateB64 ?? null,
+      metadataOnly,
     }),
   vst3OpenPluginEditor: (
     path: string,

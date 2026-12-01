@@ -320,6 +320,7 @@ export type Vst3PluginDescription = {
   category: string;
   audioInputs: number;
   audioOutputs: number;
+  hasMidiInput: boolean;
   parameters: Vst3ParameterInfo[];
 };
 

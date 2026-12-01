@@ -14,6 +14,7 @@ import {
   type InstrumentProgram,
 } from "../lib/midiInstrument";
 import { parseSf2, type Sf2Preset } from "../lib/sf2Bank";
+import { renderVst3Audition } from "../lib/midiMixRender";
 import {
   playScoreDocument,
   quantizeSecondsToTick,
@@ -56,6 +57,7 @@ function buildVst3RenderRequest(
     ),
     pitch: note.pitch,
     velocity: note.velocity,
+    channel: note.channel,
   }));
   const endSec = notes.reduce(
     (latest, note) =>
@@ -144,6 +146,8 @@ export function MidiInstrumentPanel({
   const synthRef = useRef<SoftSynth | null>(null);
   const playbackRef = useRef<ScorePlaybackHandle | null>(null);
   const vst3AudioRef = useRef<HTMLAudioElement | null>(null);
+  const vst3AuditionContext = useRef<AudioContext | null>(null);
+  const vst3AuditionSource = useRef<AudioBufferSourceNode | null>(null);
   const vst3SelectRef = useRef<HTMLSelectElement>(null);
   const vst3PreviewTokenRef = useRef(0);
   const previewSourceRef = useRef({});
@@ -271,6 +275,9 @@ export function MidiInstrumentPanel({
         vst3AudioRef.current.src = "";
         vst3AudioRef.current = null;
       }
+      void vst3AuditionContext.current?.close();
+      vst3AuditionContext.current = null;
+      vst3AuditionSource.current = null;
       void synth.dispose();
       synthRef.current = null;
     };
@@ -359,7 +366,7 @@ export function MidiInstrumentPanel({
         const noteKey = msg.channel * 128 + msg.pitch;
 
         if (msg.type === "noteon") {
-          if (monitorRef.current || recordingRef.current) {
+          if (monitorRef.current) {
             void synth.noteOn(msg.pitch, msg.velocity);
           }
           if (recordingRef.current && recordStartRef.current != null && vId) {
@@ -407,6 +414,8 @@ export function MidiInstrumentPanel({
 
   const stopPlayback = useCallback(() => {
     vst3PreviewTokenRef.current += 1;
+    vst3AuditionSource.current?.stop();
+    vst3AuditionSource.current = null;
     if (vst3AudioRef.current) {
       vst3AudioRef.current.pause();
       vst3AudioRef.current.src = "";
@@ -437,8 +446,12 @@ export function MidiInstrumentPanel({
   function onPlay() {
     onError?.(null);
     window.dispatchEvent(new CustomEvent(TAKE_PREVIEW_PLAY_EVENT, { detail: previewSourceRef.current }));
-    if (vst3Instrument && selectedVoice && projectId) {
+    if (vst3Instrument && selectedVoice) {
       stopPlayback();
+      if (!projectId) {
+        onError?.(t("production.midi.previewUnavailable"));
+        return;
+      }
       const token = ++vst3PreviewTokenRef.current;
       setPlaying(true);
       setStatus(t("midi.vst3.renderingPreview"));
@@ -446,7 +459,7 @@ export function MidiInstrumentPanel({
         try {
           const request = buildVst3RenderRequest(document, selectedVoice.notes);
           const path = await api.vst3RenderMidiPreview({
-            projectId: projectId ?? "",
+            projectId,
             pluginPath: vst3Instrument.pluginPath,
             parameters: vst3Instrument.parameters,
             pluginStateB64: vst3Instrument.stateB64,
@@ -509,7 +522,11 @@ export function MidiInstrumentPanel({
   }
 
   async function selectVst3Instrument(path: string) {
-    if (!path || !resolvedVoiceId) return;
+    if (!resolvedVoiceId) return;
+    if (!path) {
+      clearVst3Instrument();
+      return;
+    }
     const plugin = vst3Plugins?.find((item) => item.path === path);
     if (!plugin) return;
     setVst3Busy(true);
@@ -523,9 +540,10 @@ export function MidiInstrumentPanel({
         plugin.path,
         previous?.parameters ?? {},
         previous?.stateB64,
+        true,
       );
       const kind = description.category.toLowerCase().includes("instrument") &&
-        description.audioInputs === 0 && description.audioOutputs > 0
+        description.hasMidiInput && description.audioOutputs > 0
         ? "instrument"
         : description.audioInputs > 0 &&
             description.audioOutputs > 0 &&
@@ -539,13 +557,11 @@ export function MidiInstrumentPanel({
       ) {
         throw new Error(t("midi.vst3.notInstrument"));
       }
-      const parameters = previous?.parameters ?? Object.fromEntries(
-        description.parameters.map((parameter) => [String(parameter.id), parameter.value]),
-      );
+      stopPlayback();
       const instrument: ScoreVst3Instrument = {
         pluginPath: plugin.path,
         pluginName: plugin.name,
-        parameters,
+        parameters: previous?.parameters ?? {},
         ...(previous?.stateB64 ? { stateB64: previous.stateB64 } : {}),
       };
       const latestDocument = docRef.current;
@@ -691,6 +707,29 @@ export function MidiInstrumentPanel({
   }
 
   async function auditionPitch(pitch: number) {
+    if (vst3Instrument) {
+      stopPlayback();
+      onError?.(null);
+      const token = vst3PreviewTokenRef.current;
+      try {
+        const context = (vst3AuditionContext.current ??= new AudioContext());
+        const channel = selectedVoice?.notes[0]?.channel;
+        const buffer = await renderVst3Audition(context, vst3Instrument, { pitch, velocity: 100, channel });
+        if (token !== vst3PreviewTokenRef.current) return;
+        const source = context.createBufferSource();
+        source.buffer = buffer;
+        source.connect(context.destination);
+        source.onended = () => {
+          source.disconnect();
+          if (vst3AuditionSource.current === source) vst3AuditionSource.current = null;
+        };
+        vst3AuditionSource.current = source;
+        source.start();
+      } catch (error) {
+        if (token === vst3PreviewTokenRef.current) onError?.(error instanceof Error ? error.message : String(error));
+      }
+      return;
+    }
     const synth = synthRef.current;
     if (!synth) return;
     await synth.noteOn(pitch, 100);

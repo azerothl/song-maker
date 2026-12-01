@@ -1,9 +1,10 @@
-import type { ScoreDocument, ScoreVoice } from "@song-maker/score-engine";
+import type { ScoreDocument, ScoreVoice, ScoreVst3Instrument } from "@song-maker/score-engine";
 import { api } from "./api";
 import { INSTRUMENT_PROGRAMS, SoftSynth, type InstrumentProgram } from "./midiInstrument";
 import type { DecodedStem } from "./mixBakeCore";
 import { scoreTicksToSeconds } from "./scoreTiming";
-import type { MixDoc } from "./types";
+import type { MixDoc, Vst3MidiNote } from "./types";
+import { t } from "../ui/i18n";
 
 /** Only voices linked to an arrangement track are mixed, preventing a score draft
  * or a transcription reference from sounding a second time beside the source. */
@@ -29,6 +30,32 @@ export function planarPcm(bytes: ArrayBuffer | Uint8Array | number[], trackId: s
     if (!Number.isFinite(left[frame]) || !Number.isFinite(right[frame])) throw new Error("Audio MIDI non valide.");
   }
   return { trackId, left, right, sampleRate };
+}
+
+export async function renderVst3Audition(
+  context: AudioContext,
+  instrument: ScoreVst3Instrument,
+  note: Pick<Vst3MidiNote, "pitch" | "velocity" | "channel">,
+): Promise<AudioBuffer> {
+  if (context.state === "suspended") await context.resume();
+  const sampleRate = 48_000;
+  const pcm = await api.vst3RenderMidiPcm({
+    pluginPath: instrument.pluginPath,
+    parameters: instrument.parameters,
+    pluginStateB64: instrument.stateB64,
+    sampleRate,
+    renderFrames: 24_000,
+    midiNotes: [{ ...note, startFrame: 0, endFrame: 8_640 }],
+  });
+  const { left, right } = planarPcm(pcm, "", sampleRate);
+  if (!left.some(sample => Math.abs(sample) > 0.000001) &&
+      !right.some(sample => Math.abs(sample) > 0.000001)) {
+    throw new Error(t("production.midi.previewSilent"));
+  }
+  const buffer = context.createBuffer(2, left.length, sampleRate);
+  buffer.getChannelData(0).set(left);
+  buffer.getChannelData(1).set(right);
+  return buffer;
 }
 
 export async function renderMidiMixStems(mix: MixDoc, score: ScoreDocument | null): Promise<DecodedStem[]> {

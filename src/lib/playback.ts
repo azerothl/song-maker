@@ -626,7 +626,8 @@ export class MixPlaybackEngine {
   ) {
     if (!this.ctx || !this.ceiling) return;
     this.scoreDocument = document;
-    const voices = arrangementMidiVoices(mix, document);
+    // An assigned VST3 uses the native engine or its own rendered audio.
+    const voices = arrangementMidiVoices(mix, document).filter(voice => !voice.vst3Instrument);
     const ids = new Set(voices.map((voice) => voice.id));
     for (const [id, track] of this.midiTracks) {
       if (ids.has(id)) continue;
@@ -698,7 +699,7 @@ export class MixPlaybackEngine {
     const generation = ++this.midiScheduleGeneration;
     const whenNow = this.ctx.currentTime;
     for (const voice of score.voices) {
-      if (this.nativeMidiTrackIds.has(voice.id)) continue;
+      if (voice.vst3Instrument || this.nativeMidiTrackIds.has(voice.id)) continue;
       const nodes = this.midiTracks.get(voice.id);
       if (!nodes) continue;
       void (async () => { for (const note of [...voice.notes].sort((a, b) => a.startTick - b.startTick)) {
