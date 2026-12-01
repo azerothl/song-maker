@@ -24,6 +24,13 @@ const PROJECT_DATABASE_UNAVAILABLE = /unable to open database file/i;
 const LOCAL_AUDIO_RUNTIME_UNAVAILABLE =
   /error sending request for url\s*\(\s*https?:\/\/(?:127\.0\.0\.1|localhost):\d+\//i;
 
+const ACE_STEP_RECOVERY = [
+  [/^Lisez et acceptez l’information de licence ACE-Step/i, "error.aceStepLicense"],
+  [/^(?:Les poids ACE-Step sont absents ou incomplets|Poids ACE-Step absents\s*:)/i, "error.aceStepModelUnavailable"],
+  [/^Avant une génération ACE-Step dans le profil Commercial/i, "error.aceStepCommercialNotice"],
+  [/^ACE-Step génère l’audio depuis un prompt;/i, "error.aceStepScoreUnsupported"],
+] as const satisfies ReadonlyArray<readonly [RegExp, Parameters<typeof t>[0]]>;
+
 function boundedDetails(message: string): string {
   return message.length > MAX_ERROR_DETAILS_LENGTH
     ? `${message.slice(0, MAX_ERROR_DETAILS_LENGTH)}\n…`
@@ -61,6 +68,12 @@ export function presentGlobalError(rawMessage: string): ErrorPresentation {
       message: t("error.yue2MemoryAllocation"),
       details: boundedDetails(message),
     };
+  }
+
+  for (const [pattern, recoveryKey] of ACE_STEP_RECOVERY) {
+    if (pattern.test(message)) {
+      return { message: t(recoveryKey), details: boundedDetails(message) };
+    }
   }
 
   if (DISK_FULL.test(message)) {

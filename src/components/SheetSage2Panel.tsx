@@ -24,6 +24,7 @@ export type SheetSage2PanelProps = {
   playbackSources: PlaybackSources | null;
   busy: boolean;
   hideTitle?: boolean;
+  generationBlockedReason?: string | null;
   onConfirmGenerate: (confirmedAbc: string, cot: "melody" | "full") => void | Promise<void>;
   playbackSeconds?: number;
   playbackReady?: boolean;
@@ -49,6 +50,7 @@ export function SheetSage2Panel({
   playbackSources,
   busy,
   hideTitle = false,
+  generationBlockedReason,
   onConfirmGenerate,
   playbackSeconds = 0,
   playbackReady = false,
@@ -58,6 +60,7 @@ export function SheetSage2Panel({
   const [licenseAccepted, setLicenseAccepted] = useState(false);
   const [sourceChoice, setSourceChoice] = useState("mixdown");
   const sourceHintId = useId();
+  const generationReasonId = useId();
   const [mode, setMode] = useState<"melody" | "full">("melody");
   const [nVoices, setNVoices] = useState(2);
   const [progress, setProgress] = useState<SheetsageProgress | null>(null);
@@ -354,6 +357,7 @@ export function SheetSage2Panel({
   };
 
   const onGenerate = () => {
+    if (generationBlockedReason) return;
     const gate = assertAbcConfirmedForYue2(proposedAbc);
     if (!gate.ok || !confirmed) {
       setNotice(confirmed ? t("sheetsage.score.invalid") : t("sheetsage.needConfirm"));
@@ -583,15 +587,18 @@ export function SheetSage2Panel({
         <button
           type="button"
           className="btn primary"
-          disabled={busy || !confirmed || !proposedAbc.trim()}
+          disabled={busy || !confirmed || !proposedAbc.trim() || Boolean(generationBlockedReason)}
+          aria-describedby={generationBlockedReason ? generationReasonId : undefined}
           onClick={onGenerate}
         >
           {t("sheetsage.generateYue2")}
         </button>
       </div>
-      {!confirmed && <p className="hint">{t("sheetsage.needConfirm")}</p>}
+      {generationBlockedReason
+        ? <p className="hint" id={generationReasonId} role="status">{generationBlockedReason}</p>
+        : !confirmed && <p className="hint">{t("sheetsage.needConfirm")}</p>}
       <p className="hint">{t("sheetsage.scoreDraftHint")}</p>
-      {confirmed && (
+      {confirmed && !generationBlockedReason && (
         <p className="hint ok">{t("sheetsage.confirmed", { style: form.style || "—" })}</p>
       )}
       {notice && (

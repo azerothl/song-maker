@@ -1567,6 +1567,7 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
             scoreOnlyDisabledReason={scoreOnlyDisabledReason}
             form={form}
             generations={generations}
+            generationEngine={settings?.generationEngine}
             playbackSources={playbackSources}
             onGenerateScoreOnly={onGenerateScoreOnly}
             onRenderFromScore={onRenderFromScore}
