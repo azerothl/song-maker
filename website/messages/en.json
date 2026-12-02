@@ -44,8 +44,8 @@
     },
     "news": {
       "eyebrow": "Published installer · v{version}",
-      "title": "Piano roll and MIDI improvements",
-      "body": "Version {version} adds direct note resizing, improves the built-in MIDI sounds, and updates VST3 insert compatibility on Windows.",
+      "title": "AmpliTube 5 project saving fix",
+      "body": "On Windows, version {version} saves the AmpliTube 5 VST3 insert and restores its settings when you reopen the project.",
       "whatsNew": "What’s new",
       "setup": "Setup guide",
       "batch": "Batch file structure"
@@ -299,7 +299,7 @@
     "eyebrow": "Song Maker v{version}",
     "title": "Download Song Maker",
     "intro": "Choose the version for your system. The audio engine and models download separately during setup.",
-    "whatsNew": "Version {version} improves the piano roll, built-in MIDI sounds, and VST3 inserts on Windows.",
+    "whatsNew": "Version {version} fixes saving the AmpliTube 5 VST3 insert on Windows.",
     "whatsNewCta": "See what’s new in this version",
     "setupCta": "Setup",
     "batchCta": "Batch JSON file",
