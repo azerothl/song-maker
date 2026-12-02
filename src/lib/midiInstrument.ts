@@ -1,6 +1,6 @@
 /**
  * Built-in offline software instrument (Web Audio).
- * Oscillators by default; optional user-selected SF2 (#329).
+ * Synthesized timbres by default, with optional user-selected SF2 (#329).
  */
 
 import { pickSf2Zone, type Sf2Bank } from "./sf2Bank";
@@ -42,7 +42,45 @@ type Voice = {
   source: AudioBufferSourceNode | null;
   gain: GainNode;
   filter: BiquadFilterNode | null;
+  release?: number;
 };
+
+type TonalPreset = {
+  harmonics: number[];
+  attack: number;
+  decay: number;
+  sustain: number;
+  release: number;
+  brightness: number;
+  detune?: number;
+};
+
+const TONAL_PRESETS: Record<Exclude<InstrumentProgram, "drums">, TonalPreset> = {
+  piano: { harmonics: [1, .52, .26, .15, .12, .06], attack: .005, decay: .26, sustain: .11, release: .15, brightness: 4.5, detune: 2 },
+  epiano: { harmonics: [1, .09, .24, .04, .025, .04, .08], attack: .008, decay: .34, sustain: .22, release: .16, brightness: 5, detune: 3 },
+  organ: { harmonics: [1, .37, .23, .13, 0, .08, 0, .04], attack: .014, decay: .08, sustain: .9, release: .075, brightness: 8 },
+  bass: { harmonics: [1, .55, .24, .09, .04], attack: .009, decay: .17, sustain: .62, release: .10, brightness: 4 },
+  strings: { harmonics: [1, .66, .32, .21, .16, .12, .09, .07], attack: .075, decay: .24, sustain: .81, release: .18, brightness: 7, detune: 7 },
+  lead: { harmonics: [1, .28, .36, .12, .18, .08, .10], attack: .014, decay: .12, sustain: .74, release: .105, brightness: 8, detune: 4 },
+  pad: { harmonics: [1, .17, .14, .04, .06], attack: .11, decay: .33, sustain: .88, release: .18, brightness: 5, detune: 11 },
+  pluck: { harmonics: [1, .32, .22, .04, .14, .10, .07], attack: .003, decay: .12, sustain: .025, release: .10, brightness: 5.5 },
+};
+
+const contextWaves = new WeakMap<BaseAudioContext, Map<TonalPreset, PeriodicWave>>();
+
+function waveForPreset(ctx: BaseAudioContext, preset: TonalPreset): PeriodicWave {
+  let waves = contextWaves.get(ctx);
+  if (!waves) {
+    waves = new Map();
+    contextWaves.set(ctx, waves);
+  }
+  const cached = waves.get(preset);
+  if (cached) return cached;
+  const imaginary = Float32Array.of(0, ...preset.harmonics);
+  const wave = ctx.createPeriodicWave(new Float32Array(imaginary.length), imaginary);
+  waves.set(preset, wave);
+  return wave;
+}
 
 function midiToHz(pitch: number): number {
   return 440 * 2 ** ((pitch - 69) / 12);
@@ -50,44 +88,6 @@ function midiToHz(pitch: number): number {
 
 function dbToLinear(db: number): number {
   return 10 ** (db / 20);
-}
-
-function programWave(program: InstrumentProgram): OscillatorType {
-  switch (program) {
-    case "piano":
-    case "epiano":
-    case "pluck":
-      return "triangle";
-    case "organ":
-    case "pad":
-      return "sine";
-    case "drums":
-      return "sine";
-    case "bass":
-    case "lead":
-      return "sawtooth";
-    case "strings":
-      return "square";
-    default: {
-      const _exhaustive: never = program;
-      return _exhaustive;
-    }
-  }
-}
-
-function programFilterHz(program: InstrumentProgram, pitch: number): number {
-  const base = midiToHz(pitch);
-  switch (program) {
-    case "bass":
-      return Math.min(2400, base * 4);
-    case "pad":
-    case "strings":
-      return Math.min(5000, base * 6);
-    case "lead":
-      return Math.min(8000, base * 8);
-    default:
-      return Math.min(6000, base * 5);
-  }
 }
 
 export class SoftSynth {
@@ -299,35 +299,36 @@ export class SoftSynth {
       this.registerVoice(p, { osc: [], source, gain, filter: null });
       return;
     }
-    const wave = programWave(this.program);
+    const preset = TONAL_PRESETS[this.program];
+    const wave = waveForPreset(ctx, preset);
+    const frequency = midiToHz(p);
     const filter = ctx.createBiquadFilter();
     filter.type = "lowpass";
-    filter.frequency.value = programFilterHz(this.program, p);
-    filter.Q.value = this.program === "lead" ? 4 : 1;
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, t);
-    gain.gain.exponentialRampToValueAtTime(0.22 * vel, t + 0.01);
-    if (this.program === "pluck" || this.program === "piano") {
-      gain.gain.exponentialRampToValueAtTime(0.08 * vel, t + 0.35);
+    const brightness = Math.min(ctx.sampleRate * 0.45, frequency * preset.brightness * (0.75 + vel * 0.65));
+    filter.frequency.setValueAtTime(brightness, t);
+    if (preset.sustain < .4) {
+      filter.frequency.setTargetAtTime(Math.max(frequency, brightness * .47), t + preset.attack, preset.decay / 2);
     }
+    filter.Q.value = this.program === "lead" ? 1.8 : 0.7;
+    const gain = ctx.createGain();
+    const peak = (preset.detune ? .145 : .23) * vel ** 1.25;
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(peak, t + preset.attack);
+    gain.gain.setTargetAtTime(peak * preset.sustain, t + preset.attack, preset.decay);
     const oscs: OscillatorNode[] = [];
-    const freqs =
-      this.program === "organ"
-        ? [midiToHz(p), midiToHz(p) * 2, midiToHz(p) * 3]
-        : this.program === "strings"
-          ? [midiToHz(p), midiToHz(p) * 1.002]
-          : [midiToHz(p)];
-    for (const f of freqs) {
+    const offsets = preset.detune ? [-preset.detune, preset.detune] : [0];
+    for (const cents of offsets) {
       const osc = ctx.createOscillator();
-      osc.type = wave;
-      osc.frequency.setValueAtTime(f, t);
+      osc.setPeriodicWave(wave);
+      osc.frequency.setValueAtTime(frequency, t);
+      osc.detune.setValueAtTime(cents, t);
       osc.connect(filter);
       osc.start(t);
       oscs.push(osc);
     }
     filter.connect(gain);
     gain.connect(this.master);
-    this.registerVoice(p, { osc: oscs, source: null, gain, filter });
+    this.registerVoice(p, { osc: oscs, source: null, gain, filter, release: preset.release });
   }
 
   noteOff(pitch: number, when?: number) {
@@ -336,14 +337,22 @@ export class SoftSynth {
     if (!voice || !this.ctx) return;
     const t = when ?? this.ctx.currentTime + 0.005;
     try {
-      voice.gain.gain.cancelScheduledValues(t);
-      voice.gain.gain.setValueAtTime(Math.max(0.0001, voice.gain.gain.value), t);
-      voice.gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+      const release = voice.release ?? 0.12;
+      const stopAt = t + release + 0.01;
+      const gain = voice.gain.gain;
+      if (typeof gain.cancelAndHoldAtTime === "function") {
+        gain.cancelAndHoldAtTime(t);
+      } else {
+        const level = Math.max(0.0001, gain.value);
+        gain.cancelScheduledValues(t);
+        gain.setValueAtTime(level, t);
+      }
+      gain.setTargetAtTime(0, t, release / 7);
       for (const osc of voice.osc) {
-        osc.stop(t + 0.14);
+        osc.stop(stopAt);
       }
       try {
-        voice.source?.stop(t + 0.14);
+        voice.source?.stop(stopAt);
       } catch {
         /* already stopped */
       }
