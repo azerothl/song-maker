@@ -546,8 +546,8 @@ export const api = {
     invoke<{ peaks: number[]; duration: number }>("generation_waveform", { id, genId }),
   readScoreAbc: (id: string, genId: string) =>
     invoke<string | null>("read_score_abc", { id, genId }),
-  saveScore: (id: string, document: unknown) =>
-    invoke<[ProjectDoc, string]>("save_score", { id, document }).then(
+  saveScore: (id: string, document: unknown, syncStudioMeter = false) =>
+    invoke<[ProjectDoc, string]>("save_score", { id, document, syncStudioMeter }).then(
       ([project, scoreId]) => ({ project, scoreId }),
     ),
   loadScore: (id: string) => invoke<unknown | null>("load_score", { id }),

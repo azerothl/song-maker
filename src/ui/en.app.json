@@ -989,7 +989,7 @@
   "score.transposeHint": "Selection only if a note is selected; otherwise the whole voice.",
   "score.transposeAmount": "Transposed by {amount} semitones",
   "score.quantize": "Quantize…",
-  "score.pianoHint": "Double-click: add · drag: move · Delete / arrows: edit",
+  "score.pianoHint": "Double-click: add · drag right edge: resize · Delete / arrows: edit",
   "score.quantizeAsk": "Quantize to thirty-second notes (120 ticks)?",
   "score.quantizeYes": "Quantize",
   "score.quantizeNo": "Keep as is",

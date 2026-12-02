@@ -222,6 +222,7 @@ export function updateScoreMeter(
         numerator: Math.max(1, Math.round(numerator)),
         denominator: Math.max(1, Math.round(denominator)),
       },
+      ...doc.timeSignatures.filter(signature => signature.tick > 0),
     ],
   };
 }

@@ -14,6 +14,7 @@ export function StudioMidiTrackEditor({
   document,
   voiceId,
   onDocumentChange,
+  beforeSave,
   onProjectRefresh,
   onError,
   instrumentInspectorPosition = "below",
@@ -28,6 +29,7 @@ export function StudioMidiTrackEditor({
   document: ScoreDocument;
   voiceId: string;
   onDocumentChange: (document: ScoreDocument) => void;
+  beforeSave?: () => Promise<void>;
   onProjectRefresh: () => Promise<void>;
   onError: (message: string | null) => void;
   instrumentInspectorPosition?: "below" | "side";
@@ -67,7 +69,8 @@ export function StudioMidiTrackEditor({
     setSaveMessage(null);
     onError(null);
     try {
-      const result = await api.saveScore(projectId, document);
+      await beforeSave?.();
+      const result = await api.saveScore(projectId, document, true);
       onDocumentChange({ ...document, id: result.project.activeScoreId ?? result.scoreId });
       await onProjectRefresh();
       setSaveMessage(t("production.midi.saved"));

@@ -24,6 +24,22 @@ export function movePianoNotes(notes: PianoNote[], selected: ReadonlySet<string>
     : note);
 }
 
+export function clampPianoDurationDelta(notes: PianoNote[], selected: ReadonlySet<string>, delta: number) {
+  if (delta >= 0) return delta;
+  for (const note of notes) {
+    if (selected.has(note.id)) delta = Math.max(delta, 1 - note.durationTick);
+  }
+  return delta;
+}
+
+export function resizePianoNotes(notes: PianoNote[], selected: ReadonlySet<string>, delta: number) {
+  const ticks = clampPianoDurationDelta(notes, selected, delta);
+  if (!ticks) return notes;
+  return notes.map(note => selected.has(note.id)
+    ? { ...note, durationTick: note.durationTick + ticks }
+    : note);
+}
+
 export function quantizePianoNotes(
   notes: PianoNote[],
   selection: ReadonlySet<string> | null,

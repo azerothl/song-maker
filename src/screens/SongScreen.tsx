@@ -1763,6 +1763,7 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
                 document={scoreDocument}
                 voiceId={midiEditorVoiceId}
                 onDocumentChange={setScoreDocument}
+                beforeSave={flushMixUpdate}
                 onProjectRefresh={refreshStudioProject}
                 onError={setError}
                 instrumentInspectorPosition="side"
