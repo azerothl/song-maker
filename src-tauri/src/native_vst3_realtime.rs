@@ -15,8 +15,12 @@ const REALTIME_BLOCK_SIZE: usize = 512;
 /// Allocation-free built-in voice used before a MIDI track's audio inserts.
 #[cfg(any(windows, test))]
 fn builtin_sample(program: &str, pitch: u8, seconds: f64, phase: f64) -> f32 {
-    let sine = phase.sin();
-    let triangle = 2.0 / std::f64::consts::PI * sine.asin();
+    let (sine, cosine) = phase.sin_cos();
+    let second = 2.0 * sine * cosine;
+    let third = 2.0 * cosine * second - sine;
+    // Drop the highest partials at the top of the keyboard.
+    let second = if pitch < 125 { second } else { 0.0 };
+    let third = if pitch < 115 { third } else { 0.0 };
     match program {
         "drums" => {
             if matches!(pitch, 35 | 36) {
@@ -38,11 +42,29 @@ fn builtin_sample(program: &str, pitch: u8, seconds: f64, phase: f64) -> f32 {
                     .exp()) as f32
             }
         }
-        "piano" | "pluck" => (triangle * (0.35 + 0.65 * (-seconds / 0.25).exp())) as f32,
-        "epiano" => triangle as f32,
-        "organ" => ((sine + (phase * 2.0).sin() * 0.4 + (phase * 3.0).sin() * 0.2) / 1.6) as f32,
-        "bass" | "lead" => (sine * 0.8 + (phase * 2.0).sin() * 0.2) as f32,
-        "strings" => (sine * 0.7 + (phase * 1.002).sin() * 0.3) as f32,
+        "piano" => {
+            let decay = (-seconds / 0.27).exp();
+            (sine * (0.09 + 0.62 * decay) + (0.33 * second + 0.17 * third) * decay * decay) as f32
+        }
+        "epiano" => {
+            let decay = (-seconds / 0.34).exp();
+            (sine * (0.18 + 0.60 * decay) + (0.06 * second + 0.18 * third) * decay) as f32
+        }
+        "organ" => (0.55 * sine + 0.22 * second + 0.23 * third) as f32,
+        "bass" => (0.76 * sine + 0.19 * second + 0.05 * third) as f32,
+        "strings" => {
+            let movement = (seconds * 4.1).sin() * 0.15;
+            (0.54 * (phase + movement).sin() + 0.28 * second + 0.18 * third) as f32
+        }
+        "lead" => (0.60 * sine + 0.16 * second + 0.24 * third) as f32,
+        "pad" => {
+            let movement = (seconds * 2.7).sin() * 0.3;
+            (0.75 * (phase + movement).sin() + 0.14 * second + 0.11 * third) as f32
+        }
+        "pluck" => {
+            let decay = (-seconds / 0.11).exp();
+            (sine * (0.02 + 0.62 * decay) + (0.23 * second + 0.15 * third) * decay * decay) as f32
+        }
         _ => sine as f32,
     }
 }
@@ -1383,6 +1405,13 @@ mod windows_engine {
                 self.last_seek_generation = seek_generation;
             }
 
+            let attack = match self.program.as_str() {
+                "drums" | "pluck" => 0.003,
+                "piano" | "epiano" => 0.006,
+                "strings" => 0.075,
+                "pad" => 0.11,
+                _ => 0.012,
+            };
             for (index, sample) in out[..frames].iter_mut().enumerate() {
                 let frame = start + index as u64;
                 while let Some(event) = self.midi_events.get(self.event_cursor) {
@@ -1412,7 +1441,7 @@ mod windows_engine {
                     let local = frame.saturating_sub(self.active_start_frames[pitch]) as f64
                         / f64::from(sample_rate);
                     let remaining = end.saturating_sub(frame) as f64 / f64::from(sample_rate);
-                    let envelope = (local / 0.012).min(1.0).min((remaining / 0.045).max(0.0));
+                    let envelope = (local / attack).min(1.0).min((remaining / 0.045).max(0.0));
                     let tone =
                         builtin_sample(&self.program, pitch as u8, local, self.midi_phases[pitch]);
                     value += tone * envelope as f32 * (f32::from(velocity) / 127.0) * 0.18;
