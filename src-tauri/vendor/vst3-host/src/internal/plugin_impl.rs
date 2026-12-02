@@ -4709,13 +4709,18 @@ impl Drop for PluginImpl {
     }
 }
 
-// On Windows, releasing a temporary, unattached Syntronik 2 view leaves the
-// plugin in a state that crashes on teardown. Only create its real editor.
+// On Windows, Syntronik 2 and older IK Multimedia effects can fail when a
+// temporary editor is created or released. Only create their real editors.
 fn requires_attached_editor(info: &PluginInfo) -> bool {
     cfg!(target_os = "windows")
-        && info
+        && (info
             .uid
             .eq_ignore_ascii_case("ABCDEF019182FAEB496B6D6D53796B32")
+            || (info.vendor == "IK Multimedia"
+                && (info
+                    .uid
+                    .eq_ignore_ascii_case("56535441746235616D706C6974756265")
+                    || info.name.starts_with("TR5 "))))
 }
 
 /// The `ProcessContext.state` flags the host advertises each block: transport playing, with

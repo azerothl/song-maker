@@ -1585,6 +1585,11 @@ mod windows_engine {
         rate: u32,
     ) -> Result<Processor, String> {
         let path = validated_plugin_path(path)?;
+        if crate::vst3_host::InsertCompatibility::for_path(&path)
+            != crate::vst3_host::InsertCompatibility::Standard
+        {
+            return Err("Cet effet VST3 doit être rendu dans un processus isolé.".into());
+        }
         let mut host = Vst3Host::builder()
             .sample_rate(f64::from(rate))
             .block_size(REALTIME_BLOCK_SIZE)

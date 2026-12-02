@@ -2136,7 +2136,7 @@
   "production.track.vst3.title": "Inserts VST3",
   "production.track.vst3.hint": "Les effets de cette piste sont traités en direct pendant la lecture.",
   "production.track.vst3.scope": "Chaîne d’effets · {track}",
-  "production.track.vst3.realtime": "Les inserts sont traités en direct sur les pistes compatibles et repris dans l’export.",
+  "production.track.vst3.realtime": "Les inserts compatibles sont traités en direct. Les autres sont précalculés avant l’écoute. Les inserts actifs sont repris dans l’export.",
   "production.track.vst3.catalogHint": "Les instruments VST3 se choisissent dans les réglages de la piste MIDI.",
   "production.track.vst3.add": "Ajouter un effet audio",
   "production.track.vst3.active": "Activé",
