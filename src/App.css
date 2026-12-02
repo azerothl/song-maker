@@ -7475,6 +7475,26 @@ details[open] > summary {
   background-image: linear-gradient(180deg, var(--accent-cyan), var(--accent));
 }
 
+.piano-note-resize {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: min(45%, 10px);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.piano-note-resize::after {
+  content: "";
+  position: absolute;
+  inset: 20% min(25%, 3px);
+  border-inline-end: 1px solid rgb(0 0 0 / 55%);
+}
+
+.piano-note-resize:hover::after,
+.piano-note:focus-visible .piano-note-resize::after {
+  border-color: white;
+}
+
 /* One pitch row is one key and one note on desktop; touch retains 44px targets. */
 .piano-roll-desktop-rows .piano-note {
   min-width: 6px;
@@ -11526,7 +11546,7 @@ details[open] > summary {
 }
 
 .piano-roll-compact-rows .piano-key span {
-  font-size: 0.42rem;
+  font-size: clamp(0.42rem, calc(var(--piano-note-hit-height) - 1px), 0.75rem);
   line-height: 1;
 }
 

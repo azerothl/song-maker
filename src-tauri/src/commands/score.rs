@@ -24,7 +24,11 @@ pub fn read_score_abc(id: String, gen_id: String) -> Result<Option<String>, Stri
 }
 
 #[tauri::command]
-pub fn save_score(id: String, document: serde_json::Value) -> Result<(ProjectDoc, String), String> {
+pub fn save_score(
+    id: String,
+    document: serde_json::Value,
+    sync_studio_meter: Option<bool>,
+) -> Result<(ProjectDoc, String), String> {
     let folder = project_folder(&id);
     let project_lock = crate::project_transaction::lock_for(&folder);
     let _project_guard = project_lock.lock();
@@ -34,6 +38,9 @@ pub fn save_score(id: String, document: serde_json::Value) -> Result<(ProjectDoc
     let score_id = next_folder_id(&scores_dir, "score-v")?;
     let path = scores_dir.join(format!("{score_id}.json"));
     let mut payload = document;
+    if sync_studio_meter == Some(true) {
+        sync_studio_initial_meter(&folder, &mut doc, &payload)?;
+    }
     if let Some(obj) = payload.as_object_mut() {
         obj.insert("schema".into(), json!(SCHEMA_SCORE));
         obj.insert("schemaVersion".into(), json!(SCHEMA_VERSION));
@@ -44,6 +51,70 @@ pub fn save_score(id: String, document: serde_json::Value) -> Result<(ProjectDoc
     doc.updated_at = now_iso();
     save_project(&folder, &doc)?;
     Ok((doc, score_id))
+}
+
+fn initial_score_meter(score: &serde_json::Value) -> Option<(u8, u8)> {
+    let signature = score["timeSignatures"]
+        .as_array()?
+        .iter()
+        .find(|signature| signature["tick"].as_u64() == Some(0))?;
+    let numerator = u8::try_from(signature["numerator"].as_u64()?).ok()?;
+    let denominator = u8::try_from(signature["denominator"].as_u64()?).ok()?;
+    (numerator > 0 && denominator > 0).then_some((numerator, denominator))
+}
+
+fn sync_studio_initial_meter(
+    folder: &std::path::Path,
+    project: &mut ProjectDoc,
+    score: &serde_json::Value,
+) -> Result<(), String> {
+    let Some((numerator, denominator)) = initial_score_meter(score) else {
+        return Ok(());
+    };
+    if let Some(score_id) = &project.active_score_id {
+        let score_path = folder.join("scores").join(format!("{score_id}.json"));
+        let previous: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(score_path).map_err(|error| error.to_string())?)
+                .map_err(|error| error.to_string())?;
+        if initial_score_meter(&previous).unwrap_or((4, 4)) == (numerator, denominator) {
+            return Ok(());
+        }
+    }
+    project.meter = Some(Meter {
+        numerator,
+        denominator,
+    });
+    if let Some(mix_id) = &project.active_mix_id {
+        let mixes = folder.join("mixes");
+        let mut mix: MixDoc = serde_json::from_slice(
+            &std::fs::read(mixes.join(format!("{mix_id}.json")))
+                .map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| error.to_string())?;
+        mix.time_signatures
+            .retain(|signature| signature.start_ms != 0);
+        mix.time_signatures.insert(
+            0,
+            MixMeterEvent {
+                start_ms: 0,
+                numerator: u32::from(numerator),
+                denominator: u32::from(denominator),
+            },
+        );
+        // Keep the previous mix and score active until the project save publishes both.
+        mix.id = next_folder_id(&mixes, "mix-v")?;
+        atomic_write_json(&mixes.join(format!("{}.json", mix.id)), &mix)?;
+        let overlay_path = mixes.join(format!("{mix_id}.production.json"));
+        if overlay_path.exists() {
+            let overlay: serde_json::Value = serde_json::from_slice(
+                &std::fs::read(overlay_path).map_err(|error| error.to_string())?,
+            )
+            .map_err(|error| error.to_string())?;
+            atomic_write_json(&mixes.join(format!("{}.production.json", mix.id)), &overlay)?;
+        }
+        project.active_mix_id = Some(mix.id);
+    }
+    Ok(())
 }
 
 #[tauri::command]

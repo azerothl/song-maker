@@ -57,6 +57,21 @@
   flex: 1 1 230px;
   height: auto;
   min-height: 130px;
+  min-width: 0;
+  /* Keep the same grid viewport whether either axis currently overflows. */
+  overflow: scroll;
+  scrollbar-color: var(--line2) #0b0e13;
+}
+
+.piano-zoom-controls,
+.piano-meter-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.piano-zoom-controls .btn {
+  min-width: 1.65rem;
 }
 
 :is(.studio-midi-dock, .studio-midi-editor) .studio-piano-roll > .piano-toolbar .piano-toolbar-main,

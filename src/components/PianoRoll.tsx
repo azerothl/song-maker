@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -32,7 +33,7 @@ import {
 import { SoftSynth, type InstrumentProgram } from "../lib/midiInstrument";
 import { renderVst3Audition } from "../lib/midiMixRender";
 import { midiPitchName } from "../lib/midiPitchName";
-import { movePianoNotes, quantizePianoNotes, replaceVoiceNotes } from "../lib/pianoRollEdits";
+import { clampPianoDurationDelta, movePianoNotes, quantizePianoNotes, replaceVoiceNotes, resizePianoNotes } from "../lib/pianoRollEdits";
 import { t } from "../ui/i18n";
 import { PianoControllerLane } from "./PianoControllerLane";
 import { api } from "../lib/api";
@@ -74,6 +75,8 @@ const NOTE_HIT_PX = 44;
 const QUANTIZE_TICKS = 120;
 const PIANO_KEYBOARD_WIDTH = 56;
 const PIANO_RULER_HEIGHT = 28;
+const ZOOM_LEVELS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+const COMMON_METERS = ["2/2", "3/2", "2/4", "3/4", "4/4", "5/4", "6/4", "7/4", "3/8", "5/8", "6/8", "7/8", "9/8", "11/8", "12/8"];
 
 type Props = {
   document: ScoreDocument;
@@ -96,7 +99,9 @@ type NoteEdit = { before: PianoNote[]; after: PianoNote[] };
 export function PianoRoll({ document, onChange, onError, initialVoiceId, compactRows = false, activeVoiceId, onVoiceChange, arrangementVoiceIds, initialTick, transportPlaying, saving }: Props) {
   const coarsePointer = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
   const useCompactRows = compactRows && !coarsePointer;
-  const ROW_H = coarsePointer ? NOTE_HIT_PX : useCompactRows ? 7 : 14;
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const fittedRowHeight = Math.floor((viewportHeight - PIANO_RULER_HEIGHT) / (PITCH_MAX - PITCH_MIN + 1));
+  const ROW_H = coarsePointer ? NOTE_HIT_PX : useCompactRows ? Math.max(7, fittedRowHeight) : 14;
   const noteHitHeightPx = ROW_H;
   const defaultVoice = primaryVoiceId(document);
   const [internalVoiceId, setInternalVoiceId] = useState<string | null>(initialVoiceId ?? defaultVoice);
@@ -108,6 +113,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
   const voice = document.voices.find((v) => v.id === voiceId) ?? null;
   const [referenceIds, setReferenceIds] = useState<string[]>([]);
   const [zoom, setZoom] = useState(1);
+  const zoomAnchor = useRef<number | null>(null);
   const referenceVoices = useMemo(() => document.voices.filter(v =>
     v.id !== voiceId && referenceIds.includes(v.id) && arrangementVoiceIds?.includes(v.id),
   ), [document.voices, voiceId, referenceIds, arrangementVoiceIds]);
@@ -138,7 +144,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
   const [clipboard, setClipboard] = useState<{ notes: PianoNote[]; ppq: number } | null>(null);
   const [pasteAt, setPasteAt] = useState(0);
   const [marquee, setMarquee] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
-  const [drag, setDrag] = useState<{ ids: Set<string>; ticks: number; semitones: number } | null>(null);
+  const [drag, setDrag] = useState<{ ids: Set<string>; ticks: number; semitones: number; resize: boolean } | null>(null);
   const session = useRef<AbortController | null>(null);
   const [transposeOffset, setTransposeOffset] = useState(0);
   const [focusedNoteId, setFocusedNoteId] = useState<string | null>(null);
@@ -164,7 +170,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
   const [chordTick, setChordTick] = useState(0);
   const tempo = document.tempoMap[0]?.quarterBpm ?? 120;
   const key = document.keySignatures[0] ?? { tick: 0, tonic: "C", mode: "major" as ModeName };
-  const meter = document.timeSignatures[0] ?? {
+  const meter = document.timeSignatures.find(signature => signature.tick === 0) ?? {
     tick: 0,
     numerator: 4,
     denominator: 4,
@@ -199,6 +205,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     scrollRafRef.current = null;
     const el = scrollRef.current;
     if (!el) return;
+    if (useCompactRows) setViewportHeight(el.clientHeight);
     const active = globalThis.document.activeElement;
     if (
       active instanceof HTMLButtonElement &&
@@ -219,7 +226,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     const next = { left: nextLeft, width: nextWidth };
     hScrollRef.current = next;
     setHScroll(next);
-  }, []);
+  }, [useCompactRows]);
 
   useEffect(() => {
     const synth = new SoftSynth({ latencySec: 0.01 });
@@ -377,13 +384,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     el.addEventListener("scroll", onScroll, { passive: true });
     el.addEventListener("focusin", onFocusIn, true);
     el.addEventListener("focusout", onFocusOut, true);
-    const ro = new ResizeObserver(() => {
-      if (scrollRafRef.current != null) {
-        cancelAnimationFrame(scrollRafRef.current);
-        scrollRafRef.current = null;
-      }
-      syncScrollViewport();
-    });
+    const ro = new ResizeObserver(onScroll);
     ro.observe(el);
     return () => {
       el.removeEventListener("scroll", onScroll);
@@ -411,15 +412,49 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     return m;
   }, [voice, document.sections, referenceNotes]);
 
-  const ticksPerMeasure =
-    meter.numerator * (document.ppq * (4 / meter.denominator));
-  const pxPerTick = Math.max(PX_PER_TICK, hScroll.width / (ticksPerMeasure * 8)) * zoom;
-  const width = Math.max(640, maxTick * pxPerTick, hScroll.width);
+  const pxPerTick = Math.max(PX_PER_TICK, hScroll.width / (document.ppq * 32)) * zoom;
+  const width = Math.max(640, maxTick * pxPerTick, hScroll.width * Math.max(1, zoom));
   const height = (pitchBounds.max - pitchBounds.min + 1) * ROW_H;
-  const measureWidth = ticksPerMeasure * pxPerTick;
-  const measureCount = Math.ceil(width / measureWidth);
-  const beatWidth = (document.ppq * (4 / meter.denominator)) * pxPerTick;
+  const visibleMeasures = useMemo(() => {
+    const signatures = [meter, ...document.timeSignatures.filter(event => event.tick > 0)]
+      .sort((a, b) => a.tick - b.tick);
+    const firstTick = Math.max(0, (hScroll.left - 420) / pxPerTick);
+    const lastTick = Math.min(width, hScroll.left + hScroll.width + 420) / pxPerTick;
+    const measures: { bar: number; left: number; width: number; beats: number[] }[] = [];
+    let bar = 1;
+    for (let index = 0; index < signatures.length; index++) {
+      const { tick, numerator, denominator } = signatures[index];
+      if (tick >= lastTick) break;
+      const end = Math.min(width / pxPerTick, signatures[index + 1]?.tick ?? Infinity);
+      const beatTicks = document.ppq * 4 / Math.max(1, denominator);
+      const barTicks = Math.max(1, numerator) * beatTicks;
+      const count = Math.ceil((end - tick) / barTicks);
+      const firstBar = Math.max(0, Math.floor((firstTick - tick) / barTicks));
+      const lastBar = Math.min(count, Math.ceil((lastTick - tick) / barTicks));
+      for (let offset = firstBar; offset < lastBar; offset++) {
+        const start = tick + offset * barTicks;
+        const length = Math.min(end - start, barTicks);
+        const beats = Array.from({ length: Math.max(0, Math.ceil(length / beatTicks - 1e-8) - 1) },
+          (_, beat) => (beat + 1) * beatTicks * pxPerTick);
+        measures.push({ bar: bar + offset, left: start * pxPerTick, width: length * pxPerTick, beats });
+      }
+      bar += count;
+    }
+    return measures;
+  }, [document.ppq, document.timeSignatures, meter.tick, meter.numerator, meter.denominator, hScroll, pxPerTick, width]);
   const editStep = Math.max(1, Math.round(document.ppq / division));
+  function changeZoom(next: number) {
+    if (next === zoom) return;
+    const el = scrollRef.current;
+    const center = hScroll.width / 2;
+    if (el) zoomAnchor.current = (el.scrollLeft + center) * next / zoom - center;
+    setZoom(next);
+  }
+  useLayoutEffect(() => {
+    if (zoomAnchor.current === null || !scrollRef.current) return;
+    scrollRef.current.scrollLeft = zoomAnchor.current;
+    zoomAnchor.current = null;
+  }, [zoom]);
   useEffect(() => {
     if (!arrangementVoiceIds) return;
     const position = (seconds: number) => {
@@ -444,12 +479,6 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     scrollRef.current.scrollLeft = initialTick * pxPerTick;
     setPasteAt(initialTick);
   }, [initialTick, pxPerTick]);
-  function visibleLines(step: number, limit: number) {
-    const first = Math.max(0, Math.floor((hScroll.left - 420) / step));
-    const last = Math.min(limit, Math.ceil((hScroll.left + hScroll.width + 420) / step));
-    return Array.from({ length: Math.max(0, last - first + 1) }, (_, index) => first + index);
-  }
-
   const notesIndex = useMemo(
     () => buildPianoNotesIndex(voice?.notes ?? [], pxPerTick),
     [voice?.notes, pxPerTick],
@@ -549,6 +578,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
   function onNotePointerDown(e: PointerEvent<HTMLButtonElement>, note: PianoNote) {
     e.stopPropagation();
     if (!voice || e.button !== 0 || !e.isPrimary || e.shiftKey || e.ctrlKey || e.metaKey) return;
+    const resize = e.target instanceof Element && e.target.closest(".piano-note-resize") !== null;
     const ids = selection.has(note.id) ? selection : new Set([note.id]);
     if (!selection.has(note.id)) selectNote(note);
     else audition(note.pitch, note.velocity, note.channel);
@@ -557,6 +587,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     target.setPointerCapture(pointerId);
     const originX = e.clientX;
     const originY = e.clientY;
+    const originScroll = scrollRef.current?.scrollLeft ?? 0;
     session.current?.abort();
     const controller = new AbortController();
     session.current = controller;
@@ -564,15 +595,22 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     let semitones = 0;
     const onMove = (ev: globalThis.PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
-      ticks = Math.round((ev.clientX - originX) / pxPerTick / editStep) * editStep;
-      semitones = -Math.round((ev.clientY - originY) / ROW_H);
-      setDrag({ ids, ticks, semitones });
+      const dx = ev.clientX - originX + (scrollRef.current?.scrollLeft ?? 0) - originScroll;
+      const step = resize && ev.altKey ? 1 : editStep;
+      ticks = Math.round(dx / pxPerTick / step) * step;
+      if (resize) ticks = clampPianoDurationDelta(voice.notes, ids, ticks);
+      semitones = resize ? 0 : -Math.round((ev.clientY - originY) / ROW_H);
+      setDrag({ ids, ticks, semitones, resize });
     };
     const finish = (ev: globalThis.PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
       controller.abort();
       setDrag(null);
       if (ev.type !== "pointerup" || (!ticks && !semitones)) return;
+      if (resize) {
+        editNotes(resizePianoNotes(voice.notes, ids, ticks));
+        return;
+      }
       const moved = movePianoNotes(voice.notes, ids, ticks, semitones);
       editNotes(moved);
       const result = moved.find(item => item.id === note.id);
@@ -643,10 +681,8 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
 
   function bumpDuration(delta: number) {
     if (!voice || !selection.size) return;
-    if (delta < 0) {
-      for (const note of voice.notes) if (selection.has(note.id)) delta = Math.max(delta, 1 - note.durationTick);
-    }
-    if (delta) editNotes(voice.notes.map(note => selection.has(note.id) ? { ...note, durationTick: note.durationTick + delta } : note));
+    const notes = resizePianoNotes(voice.notes, selection, delta);
+    if (notes !== voice.notes) editNotes(notes);
   }
 
   function setVelocity(value: number, ids = selection) {
@@ -811,16 +847,22 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
               <button type="button" className="btn" disabled={!selection.size} onClick={() => pasteNotes(true)}>{t("production.midi.duplicate")}</button>
               <button type="button" className="btn" aria-pressed={showVelocity} onClick={() => setShowVelocity(value => !value)}>{t("score.velocity")}</button>
               <button type="button" className="btn" aria-pressed={showControllers} onClick={() => setShowControllers(value => !value)}>{t("production.midi.controllerLane")}</button>
-              <label>{t("production.midi.zoom")}
-                <select aria-label={t("production.midi.zoom")} value={zoom} onChange={event => {
-                  const next = Number(event.target.value);
-                  if (scrollRef.current) {
-                    const left = scrollRef.current.scrollLeft * next / zoom;
-                    requestAnimationFrame(() => { if (scrollRef.current) scrollRef.current.scrollLeft = left; });
-                  }
-                  setZoom(next);
+              <div className="piano-zoom-controls" role="group" aria-label={t("production.midi.zoom")}>
+                <button type="button" className="btn" aria-label={t("production.midi.zoomOut")} title={t("production.midi.zoomOut")}
+                  disabled={zoom === ZOOM_LEVELS[0]} onClick={() => changeZoom(ZOOM_LEVELS[ZOOM_LEVELS.indexOf(zoom) - 1])}>−</button>
+                <select aria-label={t("production.midi.zoom")} value={zoom} onChange={event => changeZoom(Number(event.target.value))}>
+                  {ZOOM_LEVELS.map(factor => <option key={factor} value={factor}>{factor * 100} %</option>)}
+                </select>
+                <button type="button" className="btn" aria-label={t("production.midi.zoomIn")} title={t("production.midi.zoomIn")}
+                  disabled={zoom === ZOOM_LEVELS.at(-1)} onClick={() => changeZoom(ZOOM_LEVELS[ZOOM_LEVELS.indexOf(zoom) + 1])}>+</button>
+              </div>
+              <label className="piano-meter-control">{t("production.midi.meter")}
+                <select aria-label={t("production.midi.meter")} value={`${meter.numerator}/${meter.denominator}`} onChange={event => {
+                  const [numerator, denominator] = event.target.value.split("/").map(Number);
+                  onChange(updateScoreMeter(document, numerator, denominator));
                 }}>
-                  {[0.75, 1, 1.5, 2, 4].map(factor => <option key={factor} value={factor}>{factor * 100} %</option>)}
+                  {[...new Set([...COMMON_METERS, `${meter.numerator}/${meter.denominator}`])].map(signature =>
+                    <option key={signature} value={signature}>{signature}</option>)}
                 </select>
               </label>
               {arrangementVoiceIds.length > 1 && <details className="piano-reference-picker">
@@ -1160,18 +1202,18 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
         >
           <div className="piano-keyboard-ruler" aria-hidden="true" />
           <div className="piano-ruler" aria-hidden="true">
-            {visibleLines(measureWidth, measureCount - 1).map(index => (
+            {visibleMeasures.map(measure => (
               <div
-                key={index}
+                key={measure.bar}
                 className="piano-measure-marker"
-                style={{ left: index * measureWidth, width: measureWidth }}
+                style={{ left: measure.left, width: measure.width }}
               >
-                <span>{index + 1}</span>
-                {Array.from({ length: Math.max(0, meter.numerator - 1) }, (_, beat) => (
+                <span>{measure.bar}</span>
+                {measure.beats.map(beat => (
                   <i
                     key={beat}
                     className="piano-measure-beat"
-                    style={{ left: (beat + 1) * beatWidth }}
+                    style={{ left: beat }}
                   />
                 ))}
               </div>
@@ -1217,20 +1259,12 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
               />
             );
           })}
-          {visibleLines(measureWidth, measureCount).map(index => (
-            <div
-              key={`bar-${index}`}
-              className="piano-bar-line"
-              style={{ left: index * measureWidth }}
-            />
-          ))}
-          {visibleLines(beatWidth, Math.ceil(width / beatWidth)).map(index => (
-            <div
-              key={`beat-${index}`}
-              className="piano-beat-line"
-              style={{ left: index * beatWidth }}
-            />
-          ))}
+          {visibleMeasures.flatMap(measure => [
+            <div key={`bar-${measure.bar}`} className="piano-bar-line" style={{ left: measure.left }} />,
+            ...measure.beats.map(beat => (
+              <div key={`beat-${measure.bar}-${beat}`} className="piano-beat-line" style={{ left: measure.left + beat }} />
+            )),
+          ])}
           {visibleSections.map((s) => (
             <div
               key={s.id}
@@ -1268,9 +1302,9 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
                 })}
                 aria-pressed={selected}
                 style={{
-                  left: Math.max(0, (n.startTick + (moving?.ticks ?? 0)) * pxPerTick),
+                  left: Math.max(0, (n.startTick + (moving && !moving.resize ? moving.ticks : 0)) * pxPerTick),
                   top: pitchToY(n.pitch + (moving?.semitones ?? 0)) - (noteHitHeightPx - ROW_H) / 2,
-                  width: Math.max(coarsePointer ? 44 : 6, n.durationTick * pxPerTick),
+                  width: Math.max(coarsePointer ? 44 : 6, (n.durationTick + (moving?.resize ? moving.ticks : 0)) * pxPerTick),
                   height: noteHitHeightPx,
                   opacity: 0.55 + (n.velocity / 127) * 0.45,
                 }}
@@ -1288,7 +1322,9 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
                   e.stopPropagation();
                   if (e.detail === 0 || e.shiftKey || e.ctrlKey || e.metaKey) selectNote(n, e.shiftKey || e.ctrlKey || e.metaKey);
                 }}
-              />
+              >
+                <span className="piano-note-resize" title={t("production.midi.resizeNote")} aria-hidden="true" />
+              </button>
             );
           })}
           </div>

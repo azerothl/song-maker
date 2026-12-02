@@ -202,7 +202,7 @@ describe("ajout de piste dans Studio", () => {
         });
 
         assert.ok(geometry, `Piano-roll absent à ${viewport.width}×${viewport.height}`);
-        assert.equal(geometry.keyHeight, 7, `Rangées MIDI trop hautes à ${viewport.width}×${viewport.height}`);
+        assert.ok(geometry.keyHeight >= 7, `Rangées MIDI trop petites à ${viewport.width}×${viewport.height}`);
         assert.ok(
           geometry.visibleKeys >= 24,
           `Moins de 24 touches visibles à ${viewport.width}×${viewport.height}: ${geometry.visibleKeys} touches`,
@@ -210,6 +210,73 @@ describe("ajout de piste dans Studio", () => {
       } finally {
         await page.close();
       }
+    }
+  });
+
+  it("stabilise le défilement et permet de redimensionner une note, de zoomer et de changer la mesure", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+      await page.getByRole("button", { name: "Ajouter une piste" }).click();
+      await page.getByRole("button", { name: "Ouvrir le piano roll" }).click();
+
+      const dock = page.locator(".studio-midi-dock");
+      const scroll = dock.locator(".piano-scroll");
+      const viewport = await scroll.boundingBox();
+      assert.ok(viewport);
+      const geometry = await scroll.evaluate(async element => {
+        const sizes = new Set<string>();
+        for (let frame = 0; frame < 20; frame++) {
+          await new Promise(requestAnimationFrame);
+          if (frame >= 3) sizes.add(`${element.clientWidth}/${element.clientHeight}/${element.scrollWidth}`);
+        }
+        return [...sizes];
+      });
+      assert.equal(geometry.length, 1, JSON.stringify(geometry));
+      const initialKeyHeight = await dock.locator(".piano-key").first().evaluate(element => element.clientHeight);
+
+      await page.mouse.dblclick(viewport.x + 150, viewport.y + 110);
+      const note = dock.locator(".piano-note");
+      const initial = await note.boundingBox();
+      const handle = await note.locator(".piano-note-resize").boundingBox();
+      assert.ok(initial && handle);
+      const x = handle.x + handle.width / 2;
+      const y = handle.y + handle.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 70, y + 15, { steps: 4 });
+      const preview = await note.boundingBox();
+      assert.ok(preview && preview.width > initial.width);
+      assert.equal(preview.x, initial.x);
+      assert.equal(preview.y, initial.y);
+      await page.mouse.up();
+      assert.ok((await note.boundingBox())!.width > initial.width);
+
+      await dock.getByRole("button", { name: "Annuler", exact: true }).click();
+      assert.equal((await note.boundingBox())!.width, initial.width);
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x - 70, y, { steps: 4 });
+      await page.mouse.up();
+      assert.ok((await note.boundingBox())!.width < initial.width);
+
+      const grid = dock.locator(".piano-grid");
+      const gridWidth = (await grid.boundingBox())!.width;
+      await dock.getByRole("button", { name: "Zoom avant", exact: true }).click();
+      assert.equal(await dock.getByRole("combobox", { name: "Zoom horizontal" }).inputValue(), "1.25");
+      await dock.getByRole("combobox", { name: "Zoom horizontal" }).selectOption("4");
+      assert.ok((await grid.boundingBox())!.width > gridWidth);
+      const beatCount = () => dock.locator(".piano-measure-marker").first().locator("i").count();
+      assert.equal(await beatCount(), 3);
+      await dock.getByLabel("Mesure", { exact: true }).selectOption("7/8");
+      assert.equal(await beatCount(), 6);
+
+      await dock.getByRole("button", { name: "Agrandir l’éditeur" }).click();
+      await page.waitForFunction(height => (
+        document.querySelector<HTMLElement>(".studio-midi-editor .piano-key")?.clientHeight ?? 0
+      ) > height, initialKeyHeight);
+    } finally {
+      await page.close();
     }
   });
 });
