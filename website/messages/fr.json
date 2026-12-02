@@ -44,8 +44,8 @@
     },
     "news": {
       "eyebrow": "Installateur publié · v{version}",
-      "title": "Correctif Syntronik 2",
-      "body": "La v{version} permet de charger Syntronik 2 directement comme instrument VST3 dans Studio sous Windows.",
+      "title": "Piano roll et sons MIDI",
+      "body": "La v{version} permet de redimensionner les notes directement et améliore les sons MIDI intégrés et les inserts VST3 sous Windows.",
       "whatsNew": "Lire les nouveautés",
       "setup": "Guide de configuration",
       "batch": "Structure du fichier batch"
@@ -299,7 +299,7 @@
     "eyebrow": "Song Maker v{version}",
     "title": "Télécharger Song Maker",
     "intro": "Choisissez la version prévue pour votre système. Le moteur audio et les modèles se téléchargent séparément pendant la configuration initiale.",
-    "whatsNew": "La v{version} corrige le plantage au chargement direct de Syntronik 2 en VST3 sous Windows.",
+    "whatsNew": "La v{version} améliore le piano roll, les sons MIDI intégrés et les inserts VST3 sous Windows.",
     "whatsNewCta": "Voir les nouveautés de la version",
     "setupCta": "Configuration",
     "batchCta": "Fichier batch JSON",
