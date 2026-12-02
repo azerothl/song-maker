@@ -266,14 +266,8 @@ pub fn update_mix(
         if config.plugin_path.trim().is_empty() || config.plugin_name.trim().is_empty() {
             return Err("Plugin VST3 invalide.".into());
         }
-        if config.parameters.len() > 512
-            || config
-                .parameters
-                .values()
-                .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
-        {
-            return Err("Réglages VST3 invalides.".into());
-        }
+        crate::vst3_host::validate_plugin_parameters(&config.parameters)
+            .map_err(|_| "Réglages VST3 invalides.".to_string())?;
         if let Some(state_b64) = config.state_b64.as_deref() {
             let state = base64::engine::general_purpose::STANDARD
                 .decode(state_b64)
@@ -508,14 +502,8 @@ fn validate_track_vst3_effects(effects: &[crate::models::Vst3TrackEffect]) -> Re
         {
             return Err("Chaîne d’effets VST3 invalide.".into());
         }
-        if effect.parameters.len() > 512
-            || effect
-                .parameters
-                .values()
-                .any(|value| !value.is_finite() || !(0.0..=1.0).contains(value))
-        {
-            return Err("Réglages d’un effet VST3 invalides.".into());
-        }
+        crate::vst3_host::validate_plugin_parameters(&effect.parameters)
+            .map_err(|_| "Réglages d’un effet VST3 invalides.".to_string())?;
         if let Some(state_b64) = effect.state_b64.as_deref() {
             use base64::Engine as _;
             let state = base64::engine::general_purpose::STANDARD
@@ -1170,13 +1158,15 @@ mod track_update_tests {
         let mut mix = empty_mix("mix-1");
         mix.tracks = vec![track("a", "Audio 1"), track("b", "Audio 2")];
 
+        // AmpliTube 5 exposes 2,097 parameters, above the old mix limit of 512.
+        let parameters = (0..2097).map(|id| (id, 0.625)).collect();
         let mut main = update("a", "Voix principale", -3.0);
         main.vst3_effects = Some(vec![Vst3TrackEffect {
             id: "fx-1".into(),
             plugin_path: "C:/VST3/Reverb.vst3".into(),
             plugin_name: "Reverb".into(),
             enabled: true,
-            parameters: std::collections::BTreeMap::from([(7, 0.625)]),
+            parameters,
             state_b64: Some("c3RhdGU=".into()),
         }]);
         apply_track_updates(
@@ -1202,7 +1192,8 @@ mod track_update_tests {
         );
         let effect = &reloaded.tracks[1].vst3_effects[0];
         assert_eq!(effect.id, "fx-1");
-        assert_eq!(effect.parameters.get(&7), Some(&0.625));
+        assert_eq!(effect.parameters.len(), 2097);
+        assert_eq!(effect.parameters.get(&2096), Some(&0.625));
         assert_eq!(effect.state_b64.as_deref(), Some("c3RhdGU="));
         std::fs::remove_dir_all(folder).unwrap();
     }

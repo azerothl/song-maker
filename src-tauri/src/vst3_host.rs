@@ -35,13 +35,11 @@ const EDITOR_START_TIMEOUT: Duration = Duration::from_secs(45);
 const EDITOR_MAX_DURATION: Duration = Duration::from_secs(60 * 60 * 8);
 #[cfg(windows)]
 const MAX_PLUGIN_STATE_BYTES: usize = 24 * 1024 * 1024;
-#[cfg(windows)]
 const MAX_PLUGIN_PARAMETER_COUNT: usize = 16_384;
 #[cfg(windows)]
 type AudioBusSelection = (usize, usize);
 
-#[cfg(windows)]
-fn validate_plugin_parameters(parameters: &BTreeMap<u32, f64>) -> Result<(), String> {
+pub(crate) fn validate_plugin_parameters(parameters: &BTreeMap<u32, f64>) -> Result<(), String> {
     if parameters.len() > MAX_PLUGIN_PARAMETER_COUNT {
         return Err(format!(
             "Ce plugin expose plus de {MAX_PLUGIN_PARAMETER_COUNT} réglages VST3 pris en charge."
