@@ -1053,7 +1053,7 @@ fn run_editor_window(
     on_ready();
 
     while !window.closed_by_user() {
-        pump_plugin_editor_messages();
+        pump_plugin_messages();
         window
             .service_platform_events()
             .map_err(|e| format!("Gestion de la fenêtre du plugin impossible : {e}"))?;
@@ -1122,7 +1122,7 @@ impl Drop for OleApartment {
 }
 
 #[cfg(windows)]
-fn pump_plugin_editor_messages() {
+fn pump_plugin_messages() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE,
     };
@@ -1175,13 +1175,25 @@ fn worker_exit_with_plugin(plugin: &vst3_host::Plugin) -> bool {
 #[cfg(windows)]
 fn run_worker_request(request: WorkerRequest) -> Result<WorkerResponse, String> {
     validate_plugin_parameters(&request.parameters)?;
+    let legacy_tr5 = request.operation == "process"
+        && InsertCompatibility::for_path(Path::new(&request.plugin_path))
+            == InsertCompatibility::LegacyTRackS;
+    // T-RackS 5 uses Windows messages to finish initializing its audio engine,
+    // even when the plug-in has no editor open.
+    let _ole_apartment = if legacy_tr5 {
+        let apartment = OleApartment::initialize()?;
+        pump_plugin_messages();
+        Some(apartment)
+    } else {
+        None
+    };
     let mut plugin = vst3_host::simple::load_plugin_with_settings(
         &request.plugin_path,
         f64::from(request.sample_rate.max(8_000)),
         SAMPLE_BLOCK,
     )
     .map_err(|e| format!("Chargement du plugin impossible : {e}"))?;
-    let result = process_worker_request(request, &mut plugin);
+    let result = process_worker_request(request, &mut plugin, legacy_tr5);
     if worker_exit_with_plugin(&plugin) {
         // AmpliTube 5 can fault during its final COM release, even after
         // successful termination. Let Windows reclaim it on process exit
@@ -1195,6 +1207,7 @@ fn run_worker_request(request: WorkerRequest) -> Result<WorkerResponse, String> 
 fn process_worker_request(
     request: WorkerRequest,
     plugin: &mut vst3_host::Plugin,
+    legacy_tr5: bool,
 ) -> Result<WorkerResponse, String> {
     let info = plugin.info().clone();
 
@@ -1355,14 +1368,19 @@ fn process_worker_request(
     let process_result = if latency > request.sample_rate as usize * 2 {
         Err("La compensation de cet effet dépasse deux secondes.".into())
     } else {
-        process_blocks(plugin, &input, frame_count, latency, input_bus, output_bus)
+        process_blocks(
+            plugin,
+            &input,
+            frame_count,
+            latency,
+            input_bus,
+            output_bus,
+            legacy_tr5,
+        )
     };
     let _ = plugin.stop_processing();
     let mut output = process_result?;
-    if InsertCompatibility::for_path(Path::new(&request.plugin_path))
-        == InsertCompatibility::LegacyTRackS
-        && legacy_effect_returned_silence(&input, &output)
-    {
+    if legacy_tr5 && legacy_effect_returned_silence(&input, &output) {
         return Err(format!(
             "{} a renvoyé un signal silencieux sur ce passage. Désactivez cet insert pour écouter ou exporter la piste, ou vérifiez son installation dans T-RackS 5.",
             info.name
@@ -1543,6 +1561,7 @@ fn process_blocks(
     latency: usize,
     input_bus: AudioBusSelection,
     output_bus: AudioBusSelection,
+    pump_messages: bool,
 ) -> Result<Vec<u8>, String> {
     let mut audio = plugin
         .create_bus_audio_buffers(SAMPLE_BLOCK)
@@ -1551,6 +1570,9 @@ fn process_blocks(
     let mut frame_offset = 0usize;
     let process_frames = frame_count + latency;
     while frame_offset < process_frames {
+        if pump_messages {
+            pump_plugin_messages();
+        }
         let frames = (process_frames - frame_offset).min(SAMPLE_BLOCK);
         audio.clear();
         for i in 0..frame_count.saturating_sub(frame_offset).min(frames) {
