@@ -9,7 +9,7 @@ on:
       tag_name:
         description: Existing version tag to build and publish
         required: true
-        default: v0.5.4
+        default: v0.5.5
         type: string
 
 permissions:
