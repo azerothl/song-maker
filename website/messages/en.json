@@ -44,8 +44,8 @@
     },
     "news": {
       "eyebrow": "Published installer · v{version}",
-      "title": "AmpliTube 5 project saving fix",
-      "body": "On Windows, version {version} saves the AmpliTube 5 VST3 insert and restores its settings when you reopen the project.",
+      "title": "T-RackS 5 inserts on Windows",
+      "body": "Version {version} restores sound from T-RackS 5 VST3 inserts on Studio audio tracks on Windows.",
       "whatsNew": "What’s new",
       "setup": "Setup guide",
       "batch": "Batch file structure"
@@ -299,7 +299,7 @@
     "eyebrow": "Song Maker v{version}",
     "title": "Download Song Maker",
     "intro": "Choose the version for your system. The audio engine and models download separately during setup.",
-    "whatsNew": "Version {version} fixes saving the AmpliTube 5 VST3 insert on Windows.",
+    "whatsNew": "Version {version} restores sound from T-RackS 5 VST3 inserts on Windows.",
     "whatsNewCta": "See what’s new in this version",
     "setupCta": "Setup",
     "batchCta": "Batch JSON file",
