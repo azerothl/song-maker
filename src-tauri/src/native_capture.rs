@@ -592,6 +592,39 @@ fn wasapi_capture_ids_by_name(
     )
 }
 
+// In polling mode another period can arrive between GetCurrentPadding and
+// GetBuffer. Always offer the full endpoint capacity, then use only the bytes read.
+#[cfg(windows)]
+struct WasapiCaptureBuffer {
+    raw: Vec<u8>,
+    block_align: usize,
+}
+
+#[cfg(windows)]
+impl WasapiCaptureBuffer {
+    fn new(buffer_frames: u32, block_align: usize) -> Result<Self, String> {
+        let size = (buffer_frames as usize)
+            .checked_mul(block_align)
+            .filter(|&size| size > 0)
+            .ok_or_else(|| "Taille du tampon WASAPI invalide.".to_string())?;
+        Ok(Self {
+            raw: vec![0; size],
+            block_align,
+        })
+    }
+
+    fn packet(&mut self, frames: u32, silent: bool) -> Result<&[u8], String> {
+        let bytes = (frames as usize)
+            .checked_mul(self.block_align)
+            .and_then(|len| self.raw.get_mut(..len))
+            .ok_or_else(|| "Paquet audio WASAPI trop grand.".to_string())?;
+        if silent {
+            bytes.fill(0);
+        }
+        Ok(bytes)
+    }
+}
+
 #[cfg(windows)]
 fn spawn_wasapi_exclusive_capture_thread(
     endpoint_id: String,
@@ -657,6 +690,7 @@ fn spawn_wasapi_exclusive_capture_thread(
             let buffer_frames = client
                 .get_buffer_size()
                 .map_err(|e| format!("Lecture du tampon WASAPI : {e}"))?;
+            let mut buffer = WasapiCaptureBuffer::new(buffer_frames, block_align)?;
             if let Ok(mut current) = sample_rate.lock() {
                 *current = (actual_sample_rate, channels, buffer_frames);
             }
@@ -678,27 +712,12 @@ fn spawn_wasapi_exclusive_capture_thread(
                         .get_current_padding()
                         .map_err(|e| format!("Lecture du tampon de capture WASAPI : {e}"))?;
                     if available > 0 {
-                        let byte_count = (available as usize)
-                            .checked_mul(block_align)
-                            .ok_or_else(|| "Tampon WASAPI trop grand.".to_string())?;
-                        let mut raw = vec![0u8; byte_count];
                         let (read_frames, info) = capture
-                            .read_from_device(&mut raw)
+                            .read_from_device(&mut buffer.raw)
                             .map_err(|e| format!("Lecture de l’entrée WASAPI : {e}"))?;
-                        if info.flags.silent {
-                            raw.fill(0);
-                        }
                         if read_frames > 0 {
-                            let sample_count = (read_frames as usize)
-                                .checked_mul(channels as usize)
-                                .ok_or_else(|| "Paquet audio WASAPI trop grand.".to_string())?;
-                            let mut pcm = Vec::with_capacity(sample_count);
+                            let packet = buffer.packet(read_frames, info.flags.silent)?;
                             let mut local_peak = 0.0f32;
-                            for bytes in raw[..sample_count * 2].chunks_exact(2) {
-                                let sample = i16::from_le_bytes([bytes[0], bytes[1]]);
-                                local_peak = local_peak.max((sample as f32 / 32768.0).abs());
-                                pcm.push(sample);
-                            }
                             if let Some(write_result) = with_active_capture(
                                 &capture_sync.gate,
                                 &stop,
@@ -711,7 +730,10 @@ fn spawn_wasapi_exclusive_capture_thread(
                                         let output = output.as_mut().ok_or_else(|| {
                                             "Écriture WAV WASAPI déjà finalisée.".to_string()
                                         })?;
-                                        for sample in pcm {
+                                        for bytes in packet.chunks_exact(2) {
+                                            let sample = i16::from_le_bytes([bytes[0], bytes[1]]);
+                                            local_peak =
+                                                local_peak.max((sample as f32 / 32768.0).abs());
                                             output
                                                 .write_sample(sample)
                                                 .map_err(|e| e.to_string())?;
@@ -1037,6 +1059,20 @@ mod tests {
         assert_eq!(wasapi_exclusive_period_hns(100_000), Some(100_000));
         assert_eq!(wasapi_exclusive_period_hns(0), None);
         assert_eq!(wasapi_exclusive_period_hns(-1), None);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn wasapi_packet_can_grow_between_poll_and_read() {
+        // UM2, stereo i16: polling reported 144 frames but GetBuffer delivered 288.
+        let mut buffer = WasapiCaptureBuffer::new(864, 4).unwrap();
+        buffer.raw.fill(1);
+        assert_eq!(buffer.packet(144, false).unwrap().len(), 144 * 4);
+        assert_eq!(buffer.raw.len(), 864 * 4);
+        assert_eq!(buffer.packet(288, false).unwrap(), &[1; 288 * 4]);
+        assert_eq!(buffer.packet(144, true).unwrap(), &[0; 144 * 4]);
+        assert!(buffer.packet(865, false).is_err());
+        assert!(WasapiCaptureBuffer::new(0, 4).is_err());
     }
 
     #[test]
