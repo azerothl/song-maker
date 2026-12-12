@@ -44,8 +44,8 @@
     },
     "news": {
       "eyebrow": "Published installer · v{version}",
-      "title": "T-RackS 5 inserts on Windows",
-      "body": "Version {version} restores sound from T-RackS 5 VST3 inserts on Studio audio tracks on Windows.",
+      "title": "MIDI pencil and WAV export",
+      "body": "In version {version}, draw a series of notes, zoom in on the keys and hear your instruments and effects in quick WAV exports.",
       "whatsNew": "What’s new",
       "setup": "Setup guide",
       "batch": "Batch file structure"
@@ -299,7 +299,7 @@
     "eyebrow": "Song Maker v{version}",
     "title": "Download Song Maker",
     "intro": "Choose the version for your system. The audio engine and models download separately during setup.",
-    "whatsNew": "Version {version} restores sound from T-RackS 5 VST3 inserts on Windows.",
+    "whatsNew": "Version {version} adds a pencil and scale guide to the piano roll. Quick WAV exports include MIDI instruments and VST3 effects.",
     "whatsNewCta": "See what’s new in this version",
     "setupCta": "Setup",
     "batchCta": "Batch JSON file",
