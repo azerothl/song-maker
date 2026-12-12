@@ -1,7 +1,7 @@
 import {
   convertFileSrc,
 } from "@tauri-apps/api/core";
-import type { MixProductionToolkit, MixRenderResult } from "@song-maker/mix-production";
+import { placeClipsOnTimeline, type MixProductionToolkit, type MixRenderResult } from "@song-maker/mix-production";
 import type { MixDoc, PlaybackSources } from "./types";
 import {
   bakeMixPcmCore,
@@ -46,25 +46,50 @@ async function decodeStemFile(
 export async function decodeMixStems(
   sources: PlaybackSources,
   mix: MixDoc,
-): Promise<{ stems: DecodedStem[]; sampleRate: number }> {
+  options?: { prepareExport?: boolean },
+): Promise<{ stems: DecodedStem[]; sampleRate: number; renderMix: MixDoc }> {
   if (sources.mode !== "stems" || sources.stems.length === 0) {
     throw new Error("Pas de stems à mixer.");
   }
   const ctx = new AudioContext({ sampleRate: mix.sampleRate || 48_000 });
   try {
     const stems: DecodedStem[] = [];
-    let sampleRate = mix.sampleRate || 48000;
+    const placed = new Set<string>();
     for (const stem of sources.stems) {
-      const decoded = await decodeStemFile(ctx, stem.path);
-      sampleRate = decoded.sampleRate;
-      stems.push({
-        trackId: stem.trackId,
-        left: decoded.left,
-        right: decoded.right,
-        sampleRate: decoded.sampleRate,
-      });
+      const paths = stem.sourcePaths;
+      const track = mix.tracks.find(t => t.id === stem.trackId);
+      const active = track?.clips.filter(c => c.takeActive !== false && c.sourcePath) ?? [];
+      if (!paths || !active.length) {
+        stems.push({ trackId: stem.trackId, ...await decodeStemFile(ctx, stem.path) });
+        continue;
+      }
+
+      // Resolve the current selection even if it changed after playback_sources.
+      const files = new Map<string, Awaited<ReturnType<typeof decodeStemFile>>>();
+      for (const clip of active) {
+        if (files.has(clip.sourcePath)) continue;
+        const path = paths[clip.sourcePath];
+        if (!path) throw new Error(`Source audio introuvable : ${clip.sourcePath}`);
+        files.set(clip.sourcePath, await decodeStemFile(ctx, path));
+        if (!options?.prepareExport) break;
+      }
+      const first = files.get(active[0].sourcePath)!;
+      if (files.size === 1) {
+        stems.push({ trackId: stem.trackId, ...first });
+        continue;
+      }
+      // Assemble distinct recordings before track inserts. Clear placements only
+      // on the render copy so the shared bake cannot apply offsets or fades twice.
+      const { left, right } = placeClipsOnTimeline(first.left, first.right, active.map(clip => ({
+        ...clip, source: files.get(clip.sourcePath)!,
+      })), ctx.sampleRate, { projectTempoBpm: mix.tempoMap?.[0]?.quarterBpm ?? null });
+      stems.push({ trackId: stem.trackId, left, right, sampleRate: ctx.sampleRate });
+      placed.add(stem.trackId);
     }
-    return { stems, sampleRate };
+    const renderMix = placed.size
+      ? { ...mix, tracks: mix.tracks.map(track => placed.has(track.id) ? { ...track, clips: [] } : track) }
+      : mix;
+    return { stems, sampleRate: ctx.sampleRate, renderMix };
   } finally {
     await ctx.close();
   }

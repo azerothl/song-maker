@@ -138,7 +138,7 @@ export async function prepareMixRenderSources(
   let renderMix = mix;
   let stems: DecodedStem[] = [];
   if (sources?.mode === "stems" && sources.stems.length) {
-    stems = (await decodeMixStems(sources, mix)).stems;
+    ({ stems, renderMix } = await decodeMixStems(sources, mix, { prepareExport: true }));
   } else if (sources?.mode === "generation" && sources.generationWav) {
     const id = "generation-mix-source";
     renderMix = { ...mix, tracks: [...mix.tracks, {
@@ -209,14 +209,7 @@ function tracksToRenderInput(
     const right = src?.right ?? empty;
     const clips =
       track.clips.length > 0
-        ? track.clips.map((c) => ({
-            startMs: c.startMs,
-            offsetMs: c.offsetMs,
-            durationMs: c.durationMs,
-            fadeInMs: c.fadeInMs,
-            fadeOutMs: c.fadeOutMs,
-            gainDb: c.gainDb,
-          }))
+        ? track.clips
         : [
             {
               startMs: 0,
@@ -262,7 +255,7 @@ export async function exportAlignedStems(
   if ((sources.mode !== "stems" || sources.stems.length === 0) && !hasArrangementMidi(mix, score)) {
     throw new Error("Pas de pistes à exporter.");
   }
-  const { stems, sampleRate } = await prepareMixRenderSources(mix, sources, score);
+  const { stems, sampleRate, renderMix } = await prepareMixRenderSources(mix, sources, score);
   const processedStems = await processTrackVst3Effects(mix, stems);
   const toolkit = getProductionToolkit();
   const overlay = getProductionOverlay();
@@ -271,7 +264,7 @@ export async function exportAlignedStems(
     sampleRate: opts.sampleRate || mix.sampleRate || sampleRate,
     masterGainDb: mix.masterGainDb,
     peakCeilingDb: mix.peakCeilingDb,
-    tracks: tracksToRenderInput(mix, processedStems),
+    tracks: tracksToRenderInput(renderMix, processedStems),
     trackMeta: mix.tracks.map((t) => ({
       trackId: t.id,
       role: t.role,

@@ -6,6 +6,8 @@ import {
 } from "./timeStretch.js";
 
 export type ClipPlacement = {
+  /** Override the track source for clips from a different recording. */
+  source?: { left: Float32Array; right: Float32Array };
   startMs: number;
   offsetMs: number;
   durationMs: number;
@@ -52,8 +54,8 @@ function fadeGain(
  * Mirrors the Rust `render_clip_onto` layout for unprocessed clips so bake ≈ export.
  */
 export function placeClipsOnTimeline(
-  srcLeft: Float32Array,
-  srcRight: Float32Array,
+  trackLeft: Float32Array,
+  trackRight: Float32Array,
   clips: readonly ClipPlacement[],
   sampleRate: number,
   options?: PlaceClipsOptions,
@@ -73,6 +75,8 @@ export function placeClipsOnTimeline(
   for (const clip of clips) {
     if (clip.durationMs <= 0) continue;
     if (clip.takeActive === false) continue;
+    const srcLeft = clip.source?.left ?? trackLeft;
+    const srcRight = clip.source?.right ?? trackRight;
     const start = msToSamples(clip.startMs, sampleRate);
     const offset = msToSamples(clip.offsetMs, sampleRate);
     const dur = Math.max(1, msToSamples(clip.durationMs, sampleRate));

@@ -372,6 +372,7 @@ export type PlaybackStem = {
   name: string;
   trackId: string;
   path: string;
+  sourcePaths?: Record<string, string>;
   isolationOriginal?: string;
 };
 
