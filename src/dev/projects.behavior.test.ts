@@ -85,3 +85,18 @@ for (const locale of ["fr", "en"]) {
     }
   });
 }
+
+it("quick WAV export renders the saved MIDI instrument and its insert without audio clips", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.goto(captureBaseUrl(server.config.server.port!, "projects-capture.html") + "?midi-export");
+    const row = page.locator("tbody tr").filter({ hasText: "Projet vide" });
+    await row.waitFor();
+    await row.locator(".row-actions button").first().click();
+    await page.getByRole("button", { name: /^(Exporter|Export)$/ }).click();
+    await page.waitForFunction(() => document.body.dataset.exportSteps?.includes("rendered"), undefined, { timeout: 5000 });
+    assert.equal(await page.locator("body").getAttribute("data-export-steps"), "instrument insert rendered");
+  } finally {
+    await page.close();
+  }
+});

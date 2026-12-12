@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { ProjectNameDialog } from "../components/ProjectNameDialog";
 import { ProjectSyncPanel } from "../components/ProjectSyncPanel";
 import { api } from "../lib/api";
-import { exportProjectAudio } from "../lib/exportMix";
+import { exportSavedProjectWav } from "../lib/exportMix";
 import { useAppStore, type ProjectDestination } from "../store/appStore";
 import { ProfileKindBadge } from "../components/ProfileKindBadge";
 import { profileLocale, t } from "../ui/i18n";
@@ -266,19 +266,7 @@ export function ProjectsScreen() {
                       <button
                         type="button"
                         onClick={() =>
-                          void (async () => {
-                            try {
-                              const mix = await api.loadMix(p.id);
-                              if (mix?.vst3MasterInsert?.enabled) {
-                                const sources = await api.playbackSources(p.id);
-                                await exportProjectAudio(p.id, "wav", mix, sources);
-                              } else {
-                                await api.exportAudio(p.id, "wav");
-                              }
-                            } catch (e) {
-                              setError(String(e));
-                            }
-                          })()
+                          void exportSavedProjectWav(p.id).catch(error => setError(String(error)))
                         }
                       >
                         {t("library.export")}

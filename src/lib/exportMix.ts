@@ -17,9 +17,14 @@ import {
 } from "./mixBridge";
 import {
   getProductionOverlay,
+  loadProductionOverlay,
+  normalizeProductionOverlay,
+  type ProductionOverlay,
   getProductionTempoBpm,
   getProductionToolkit,
 } from "./productionState";
+import { bakeMixPcmCore } from "./mixBakeCore";
+import { createToolkitFromProductionOverlay } from "./productionToolkitSnapshot";
 import type { MixDoc, PlaybackSources, ProjectDoc, TimedClip } from "./types";
 import type { ScoreDocument } from "./score";
 import { hasArrangementMidi, renderMidiMixStems } from "./midiMixRender";
@@ -28,6 +33,26 @@ import {
   formatBytes,
   type PortablePackagePlan,
 } from "./projectPackage";
+
+/** Quick export can target a different project than the one open in Studio. */
+export async function exportSavedProjectWav(projectId: string): Promise<string> {
+  const mix = await api.loadMix(projectId);
+  if (!mix || (!mix.vst3MasterInsert?.enabled && !mix.tracks.some(track =>
+    track.role === "midi" || track.vst3Effects?.some(effect => effect.enabled)
+  ))) {
+    return api.exportAudio(projectId, "wav");
+  }
+
+  // A MIDI-only arrangement has no WAV stems for playback_sources to resolve.
+  const sources = mix.tracks.some(track => track.clips.some(clip => clip.sourcePath))
+    ? await api.playbackSources(projectId)
+    : null;
+  const disk = await api.loadProductionOverlayDisk(projectId, mix.id).catch(() => null);
+  const savedOverlay = disk
+    ? normalizeProductionOverlay(disk, mix.id)
+    : loadProductionOverlay(mix.id, projectId);
+  return exportProjectAudio(projectId, "wav", mix, sources, { savedOverlay });
+}
 
 /**
  * Export using the shared mix-production bake when a production overlay is
@@ -43,6 +68,7 @@ export async function exportProjectAudio(
     bitrateKbps?: 128 | 192 | 320;
     pack?: "folder" | "zip";
     score?: ScoreDocument | null;
+    savedOverlay?: ProductionOverlay | null;
   },
 ): Promise<string> {
   const score = options?.score === undefined && mix?.tracks.some(track => track.role === "midi")
@@ -68,7 +94,10 @@ export async function exportProjectAudio(
   ) {
     const { stems, sampleRate, renderMix } = await prepareMixRenderSources(mix, sources, score);
     const processedStems = await processTrackVst3Effects(renderMix, stems);
-    const baked = bakeMixPcm(renderMix, processedStems);
+    const overlay = options?.savedOverlay;
+    const baked = overlay === undefined
+      ? bakeMixPcm(renderMix, processedStems)
+      : bakeMixPcmCore(renderMix, processedStems, createToolkitFromProductionOverlay(overlay), overlay ?? {});
     const renderSampleRate = mix.sampleRate || sampleRate;
     const vst3Processed = vst3Enabled
       ? await api.vst3ProcessPcm({

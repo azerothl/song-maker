@@ -1,5 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
+import { api } from "../lib/api";
 import { ProjectsScreen } from "../screens/ProjectsScreen";
 import { useAppStore } from "../store/appStore";
 import { registerCaptureLibraryProjects } from "./tauriInvokeMock";
@@ -31,6 +32,34 @@ const rows = [
 ];
 
 registerCaptureLibraryProjects(rows);
+if (location.search === "?midi-export") {
+  document.body.dataset.exportSteps = "";
+  Object.assign(api, {
+    loadMix: async () => ({
+      id: "mix-v001", sampleRate: 48000, masterGainDb: 0, peakCeilingDb: -1,
+      tracks: [{ id: "piano", role: "midi", clips: [], pan: 0, gainDb: 0,
+        vst3Effects: [{ enabled: true, pluginPath: "test-effect" }] }],
+    }),
+    loadScore: async () => ({
+      ppq: 960, tempoMap: [], voices: [{ id: "piano", vst3Instrument: { pluginPath: "test-synth" },
+        notes: [{ startTick: 0, durationTick: 480, pitch: 60, velocity: 90 }] }],
+    }),
+    playbackSources: async () => { throw new Error("No audio stems"); },
+    loadProductionOverlayDisk: async () => null,
+    vst3RenderMidiPcm: async () => {
+      document.body.dataset.exportSteps += "instrument ";
+      return new Float32Array(9600).fill(0.1).buffer;
+    },
+    vst3ProcessPcm: async ({ pcmLe }: { pcmLe: number[] }) => {
+      document.body.dataset.exportSteps += "insert ";
+      return { pcmLe };
+    },
+    exportAudio: async () => { document.body.dataset.exportSteps += "audio-only"; },
+    exportPcmAudio: async (_id: string, { pcmLe }: { pcmLe: Uint8Array }) => {
+      document.body.dataset.exportSteps += pcmLe.some(byte => byte !== 0) ? "rendered" : "silent";
+    },
+  });
+}
 useAppStore.setState({
   screen: "library",
   project: null,
