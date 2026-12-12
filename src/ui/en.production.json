@@ -274,6 +274,8 @@
   "production.midi.copy": "Copy",
   "production.midi.paste": "Paste",
   "production.midi.duplicate": "Duplicate",
+  "production.midi.grid": "Grid",
+  "production.midi.gridHelp": "Alt + drag to bypass snapping · Ctrl + scroll to zoom",
   "production.midi.zoom": "Horizontal zoom",
   "production.midi.zoomIn": "Zoom in",
   "production.midi.zoomOut": "Zoom out",

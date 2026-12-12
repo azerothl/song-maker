@@ -504,6 +504,8 @@
   "production.midi.copy": "Copier",
   "production.midi.paste": "Coller",
   "production.midi.duplicate": "Dupliquer",
+  "production.midi.grid": "Grille",
+  "production.midi.gridHelp": "Alt + glisser pour ignorer la grille · Ctrl + molette pour zoomer",
   "production.midi.zoom": "Zoom horizontal",
   "production.midi.zoomIn": "Zoom avant",
   "production.midi.zoomOut": "Zoom arrière",

@@ -49,7 +49,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  overflow: visible;
+  overflow: auto;
   gap: 0.35rem;
 }
 
@@ -64,6 +64,7 @@
 }
 
 .piano-zoom-controls,
+.piano-grid-control,
 .piano-meter-control {
   display: inline-flex;
   align-items: center;
@@ -198,3 +199,55 @@
 
 .studio-audio-diagnostics dd { margin: 0; text-align: end; }
 .studio-audio-diagnostic-track { display: contents; }
+
+.studio-piano-roll .piano-snap-lines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: linear-gradient(to right, #899db325 1px, transparent 1px);
+}
+
+.studio-piano-roll .piano-note-tools :is(.piano-grid-control, .piano-meter-control) {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.studio-midi-dock .studio-piano-roll.piano-roll > .piano-toolbar {
+  height: auto;
+  max-height: none;
+  flex: none;
+  overflow: visible;
+}
+
+.studio-midi-dock .studio-piano-roll.piano-roll > .piano-toolbar .piano-toolbar-main,
+.studio-midi-dock .studio-piano-roll.piano-roll .piano-note-tools {
+  flex-wrap: wrap;
+  max-width: 100%;
+  overflow: visible;
+  gap: 0.25rem;
+}
+
+.studio-midi-dock .studio-piano-roll.piano-roll .piano-note-tools :is(.btn, select) {
+  min-height: 28px;
+  height: 28px;
+  font-size: 0.78rem;
+  padding: 0 0.32rem;
+}
+
+.studio-midi-dock .studio-piano-roll:has(> .banner .piano-quantize-fields) > .piano-toolbar {
+  display: none;
+}
+
+.studio-piano-roll > .banner:has(.piano-quantize-fields) {
+  flex: none;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0.4rem;
+}
+
+.studio-piano-roll > .banner:has(.piano-quantize-fields) .btn-row {
+  margin: 0;
+}

@@ -45,6 +45,42 @@ describe("piano roll focus (virtualisation)", () => {
     }
   });
 
+  it("Studio edits use the visible grid and default to quantizing the selection", { timeout: IT_TIMEOUT_MS }, async () => {
+    activeServer = await startCaptureViteServer(PORT);
+    await waitServer(BASE);
+    await withPage(async page => {
+      await page.goto(captureBaseUrl(PORT, "piano-roll-a11y-capture.html") + "?studio");
+      const roll = page.locator(".studio-piano-roll");
+      const grid = roll.locator(".piano-grid-control select");
+      const note = roll.locator('[data-note-id="n1"]');
+      await grid.selectOption("2");
+      await note.press("Enter");
+      await note.press("ArrowRight");
+      assert.equal(await note.evaluate(el => el.style.left), await roll.locator('[data-note-id="n2"]').evaluate(el => el.style.left));
+      await roll.locator(".piano-note-tools").last().locator("button").last().click();
+      const fields = roll.locator(".piano-quantize-fields select");
+      assert.equal(await fields.first().inputValue(), "2");
+      assert.equal(await fields.nth(1).inputValue(), "selected");
+      await fields.first().selectOption("8");
+      await fields.first().press("Escape");
+      assert.equal(await fields.count(), 0);
+      assert.equal(await grid.inputValue(), "2");
+      await roll.locator(".piano-scroll").dispatchEvent("wheel", { ctrlKey: true, deltaY: -120, clientX: 260 });
+      assert.equal(await roll.locator(".piano-zoom-controls select").inputValue(), "1.25");
+      const canvas = roll.locator(".piano-grid");
+      await canvas.dblclick({ position: { x: 310, y: 120 } });
+      assert.equal(await roll.locator(".piano-note").count(), 5);
+      await page.keyboard.press("Control+x");
+      assert.equal(await roll.locator(".piano-note").count(), 4);
+      await page.keyboard.press("Control+v");
+      assert.equal(await roll.locator(".piano-note").count(), 5);
+      await page.keyboard.press("Delete");
+      assert.equal(await roll.locator(".piano-note").count(), 4);
+      await page.keyboard.press("Control+z");
+      assert.equal(await roll.locator(".piano-note").count(), 5);
+    });
+  });
+
   it(
     "référence : note focalisée reste document.activeElement après défilement",
     { timeout: IT_TIMEOUT_MS },

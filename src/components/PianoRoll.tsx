@@ -41,6 +41,7 @@ import { isTauriRuntime } from "../lib/runtimeHost";
 import { subscribePlaybackPosition } from "../lib/playbackPosition";
 import { scoreSecondsToTicks } from "../lib/scoreTiming";
 
+const GRID_DIVISIONS = [1, 2, 3, 4, 6, 8, 12, 16];
 const SECTION_KINDS: SectionKind[] = [
   "intro",
   "verse",
@@ -153,6 +154,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
   const [pendingQuantize, setPendingQuantize] = useState(false);
   const quantizeButton = useRef<HTMLButtonElement>(null);
   const [division, setDivision] = useState(4);
+  const [quantizeDivision, setQuantizeDivision] = useState(4);
   const [strength, setStrength] = useState(100);
   const [quantizeTarget, setQuantizeTarget] = useState<"start" | "end" | "both">("start");
   const [quantizeSelection, setQuantizeSelection] = useState(false);
@@ -320,6 +322,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     setSelectedId(null);
     setSelection(new Set());
     setPasteAt(0);
+    setPendingQuantize(false);
     setDrag(null);
     setMarquee(null);
     return () => {
@@ -443,13 +446,30 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     return measures;
   }, [document.ppq, document.timeSignatures, meter.tick, meter.numerator, meter.denominator, hScroll, pxPerTick, width]);
   const editStep = Math.max(1, Math.round(document.ppq / division));
-  function changeZoom(next: number) {
+  const changeZoom = useCallback((next: number, anchor?: number) => {
     if (next === zoom) return;
     const el = scrollRef.current;
-    const center = hScroll.width / 2;
+    const center = anchor ?? hScroll.width / 2;
     if (el) zoomAnchor.current = (el.scrollLeft + center) * next / zoom - center;
     setZoom(next);
-  }
+  }, [zoom, hScroll.width]);
+
+  const studio = Boolean(arrangementVoiceIds);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!studio || !el) return;
+    function wheel(event: WheelEvent) {
+      if (!(event.ctrlKey || event.metaKey) || !event.deltaY) return;
+      event.preventDefault();
+      const next = ZOOM_LEVELS[ZOOM_LEVELS.indexOf(zoom) - Math.sign(event.deltaY)];
+      if (!next) return;
+      const left = (event.currentTarget as HTMLElement).getBoundingClientRect().left;
+      changeZoom(next, Math.max(0, event.clientX - left - PIANO_KEYBOARD_WIDTH));
+    }
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, [studio, zoom, changeZoom]);
+
   useLayoutEffect(() => {
     if (zoomAnchor.current === null || !scrollRef.current) return;
     scrollRef.current.scrollLeft = zoomAnchor.current;
@@ -521,13 +541,15 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-    const startTick = Math.max(0, Math.round(x / pxPerTick / editStep) * editStep);
+    const step = e.altKey ? 1 : editStep;
+    const startTick = Math.max(0, Math.round(x / pxPerTick / step) * step);
     setPasteAt(startTick);
     if (e.detail === 2) {
       const pitch = yToPitch(y);
       const note = { id: `n-${crypto.randomUUID()}`, startTick, durationTick: document.ppq, pitch, velocity: 90 };
       editNotes([...voice.notes, note]);
       selectNote(note);
+      rollRef.current?.focus({ preventScroll: true });
     }
   }
 
@@ -596,7 +618,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     const onMove = (ev: globalThis.PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
       const dx = ev.clientX - originX + (scrollRef.current?.scrollLeft ?? 0) - originScroll;
-      const step = resize && ev.altKey ? 1 : editStep;
+      const step = ev.altKey ? 1 : editStep;
       ticks = Math.round(dx / pxPerTick / step) * step;
       if (resize) ticks = clampPianoDurationDelta(voice.notes, ids, ticks);
       semitones = resize ? 0 : -Math.round((ev.clientY - originY) / ROW_H);
@@ -626,6 +648,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
   function onGridPointerDown(e: PointerEvent<HTMLDivElement>) {
     if (!voice || e.button !== 0 || !e.isPrimary) return;
     const target = e.currentTarget;
+    rollRef.current?.focus({ preventScroll: true });
     const bounds = target.getBoundingClientRect();
     const x = e.clientX - bounds.left;
     const y = e.clientY - bounds.top;
@@ -749,8 +772,8 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     requestAnimationFrame(() => quantizeButton.current?.focus({ preventScroll: true }));
     if (!apply) return;
     if (arrangementVoiceIds) {
-      if (voice) editNotes(quantizePianoNotes(voice.notes, quantizeSelection && selection.size ? selection : null,
-        document.ppq / division, strength / 100, quantizeTarget));
+      if (voice) editNotes(quantizePianoNotes(voice.notes, quantizeSelection ? selection : null,
+        document.ppq / quantizeDivision, strength / 100, quantizeTarget));
     } else {
       onChange(quantizeScore(document, QUANTIZE_TICKS));
     }
@@ -773,13 +796,15 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     const command = e.ctrlKey || e.metaKey;
     if (command) {
       const key = e.key.toLowerCase();
-      if (!["a", "c", "v", "d", "z", "y"].includes(key)) return;
+      if (!["a", "c", "x", "v", "d", "z", "y"].includes(key)) return;
       e.preventDefault();
       if (key === "a") {
         setSelection(new Set(voice.notes.map(note => note.id)));
         setSelectedId(voice.notes[0]?.id ?? null);
-      } else if (key === "c") copySelection();
-      else if (key === "v") pasteNotes();
+      } else if (key === "c" || key === "x") {
+        copySelection();
+        if (key === "x") deleteSelected();
+      } else if (key === "v") pasteNotes();
       else if (key === "d") pasteNotes(true);
       else restoreNotes(key === "y" || e.shiftKey ? "redo" : "undo");
       return;
@@ -856,6 +881,12 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
                 <button type="button" className="btn" aria-label={t("production.midi.zoomIn")} title={t("production.midi.zoomIn")}
                   disabled={zoom === ZOOM_LEVELS.at(-1)} onClick={() => changeZoom(ZOOM_LEVELS[ZOOM_LEVELS.indexOf(zoom) + 1])}>+</button>
               </div>
+              <label className="piano-grid-control" title={t("production.midi.gridHelp")}>
+                {t("production.midi.grid")}
+                <select value={division} onChange={event => setDivision(Number(event.target.value))}>
+                  {GRID_DIVISIONS.map(value => <option value={value} key={value}>1/{value * 4}</option>)}
+                </select>
+              </label>
               <label className="piano-meter-control">{t("production.midi.meter")}
                 <select aria-label={t("production.midi.meter")} value={`${meter.numerator}/${meter.denominator}`} onChange={event => {
                   const [numerator, denominator] = event.target.value.split("/").map(Number);
@@ -879,22 +910,22 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
               </details>}
             </div>
           )}
-          {(selectedNote || (voice?.notes.length ?? 0) > 0) && (
+          {(studio || selectedNote || (voice?.notes.length ?? 0) > 0) && (
             <div className="piano-note-tools" role="group" aria-label={t("score.piano.noteTools")}>
-              {selectedNote && (
+              {(studio || selectedNote) && (
                 <>
-                  <button type="button" className="btn" onClick={deleteSelected}>
+                  <button type="button" className="btn" disabled={!selection.size} onClick={deleteSelected}>
                     {t("score.noteDelete")}
                   </button>
-                  <button type="button" className="btn" onClick={() => bumpDuration(editStep)}>
+                  <button type="button" className="btn" disabled={!selection.size} onClick={() => bumpDuration(editStep)}>
                     {t("score.noteLonger")}
                   </button>
-                  <button type="button" className="btn" onClick={() => bumpDuration(-editStep)}>
+                  <button type="button" className="btn" disabled={!selection.size} onClick={() => bumpDuration(-editStep)}>
                     {t("score.noteShorter")}
                   </button>
                 </>
               )}
-              {(voice?.notes.length ?? 0) > 0 && (
+              {(studio || (voice?.notes.length ?? 0) > 0) && (
                 <>
                   {!arrangementVoiceIds && <>
                   <div className="piano-transpose-tool" role="group" aria-label={t("score.transposeHint")}>
@@ -931,14 +962,18 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
                     {t("score.transposeOctDown")}
                   </button>
                   </>}
-                  <button ref={quantizeButton} type="button" className="btn" onClick={() => setPendingQuantize(true)}>
+                  <button ref={quantizeButton} type="button" disabled={!voice?.notes.length} className="btn" onClick={() => {
+                    setQuantizeDivision(division);
+                    setQuantizeSelection(selection.size > 0);
+                    setPendingQuantize(true);
+                  }}>
                     {t("score.quantize")}
                   </button>
                 </>
               )}
             </div>
           )}
-          <span className="hint">{t("score.pianoHint")}</span>
+          <span className="hint">{t("score.pianoHint")}{studio && " · " + t("production.midi.gridHelp")}</span>
         </div>
 
         {!arrangementVoiceIds && <details className="piano-advanced-settings">
@@ -1077,12 +1112,17 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
       </div>
 
       {pendingQuantize && (
-        <div className="banner warn">
+        <div className="banner warn" onKeyDown={event => {
+          if (event.key === "Escape") {
+            event.stopPropagation();
+            confirmQuantize(false);
+          }
+        }}>
           <span>{arrangementVoiceIds ? t("production.midi.quantizeSettings") : t("score.quantizeAsk")}</span>
           {arrangementVoiceIds && <div className="piano-quantize-fields">
             <label>{t("production.midi.division")}
-              <select aria-label={t("production.midi.division")} value={division} onChange={e => setDivision(Number(e.target.value))}>
-                {[1, 2, 3, 4, 6, 8, 12, 16].map(value => <option value={value} key={value}>1/{value * 4}</option>)}
+              <select autoFocus aria-label={t("production.midi.division")} value={quantizeDivision} onChange={e => setQuantizeDivision(Number(e.target.value))}>
+                {GRID_DIVISIONS.map(value => <option value={value} key={value}>1/{value * 4}</option>)}
               </select>
             </label>
             <label>{t("production.midi.strength")}
@@ -1090,7 +1130,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
                 onChange={e => setStrength(Math.max(0, Math.min(100, Number(e.target.value))))} />
             </label>
             <label>{t("production.midi.quantizeScope")}
-              <select aria-label={t("production.midi.quantizeScope")} value={quantizeSelection && selection.size ? "selected" : "voice"} onChange={e => setQuantizeSelection(e.target.value === "selected")}>
+              <select aria-label={t("production.midi.quantizeScope")} value={quantizeSelection ? "selected" : "voice"} onChange={e => setQuantizeSelection(e.target.value === "selected")}>
                 <option value="voice">{t("production.midi.activeVoice")}</option>
                 <option value="selected" disabled={!selection.size}>{t("production.midi.selectedNotes", { count: selection.size })}</option>
               </select>
@@ -1107,6 +1147,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
             <button
               type="button"
               className="btn primary"
+              disabled={quantizeSelection && !selection.size}
               onClick={() => confirmQuantize(true)}
             >
               {t("score.quantizeYes")}
@@ -1259,6 +1300,10 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
               />
             );
           })}
+          {studio && editStep * pxPerTick >= 6 && (
+            <span className="piano-snap-lines" aria-hidden="true"
+              style={{ backgroundSize: (editStep * pxPerTick) + "px 100%" }} />
+          )}
           {visibleMeasures.flatMap(measure => [
             <div key={`bar-${measure.bar}`} className="piano-bar-line" style={{ left: measure.left }} />,
             ...measure.beats.map(beat => (
