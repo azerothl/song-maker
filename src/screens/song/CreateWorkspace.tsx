@@ -236,7 +236,7 @@ export function CreateWorkspace({
               </label>
             </div>
 
-            <aside className="song-create-side" aria-labelledby="create-options-heading">
+            <section className="song-create-side" aria-labelledby="create-options-heading">
               <h3 id="create-options-heading" className="song-create-side-title">
                 {t("form.create.options")}
               </h3>
@@ -333,7 +333,7 @@ export function CreateWorkspace({
                   <kbd className="hint song-create-generate-shortcut">{t("generate.shortcut")}</kbd>
                 </div>
               </div>
-            </aside>
+            </section>
           </div>
         )}
 

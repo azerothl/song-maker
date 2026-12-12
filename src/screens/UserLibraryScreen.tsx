@@ -1,3 +1,4 @@
+import { confirmAction } from "../lib/confirmAction";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { LibraryTrackPlayer } from "../components/LibraryTrackPlayer";
 import { api } from "../lib/api";
@@ -96,8 +97,8 @@ export function UserLibraryScreen() {
     });
   }
 
-  function deletePlaylist(id: string, title: string) {
-    if (!window.confirm(t("library.playlistDeleteConfirm", { title }))) return;
+  async function deletePlaylist(id: string, title: string) {
+    if (!(await confirmAction(t("library.playlistDeleteConfirm", { title }), t("library.delete")))) return;
     void commit({
       ...library,
       playlists: library.playlists.filter((playlist) => playlist.id !== id),

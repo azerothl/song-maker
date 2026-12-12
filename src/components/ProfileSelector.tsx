@@ -8,6 +8,7 @@ import {
 import { formatProfileProjectCount } from "../lib/profileProjectCount";
 import { profileSwitchBlockReason } from "../lib/profileSwitchBlock";
 import type { ProfileSummary } from "../lib/profilesTypes";
+import { profileHome } from "../lib/firstLaunch";
 import { useAppStore } from "../store/appStore";
 import { t } from "../ui/i18n";
 import { ProfileSwitchConfirmDialog } from "./ProfileSwitchConfirmDialog";
@@ -32,7 +33,6 @@ export function ProfileSelector({ collapsed }: Props) {
   const profilesState = useAppStore((s) => s.profilesState);
   const refreshProfiles = useAppStore((s) => s.refreshProfiles);
   const refreshSettings = useAppStore((s) => s.refreshSettings);
-  const refreshLibrary = useAppStore((s) => s.refreshLibrary);
   const job = useAppStore((s) => s.job);
   const profileOperationBusy = useAppStore((s) => s.profileOperationBusy);
   const project = useAppStore((s) => s.project);
@@ -134,14 +134,7 @@ export function ProfileSelector({ collapsed }: Props) {
       await api.activateProfile(target.id);
       await refreshProfiles();
       await refreshSettings();
-      await refreshLibrary();
-      useAppStore.setState({
-        project: null,
-        projects: [],
-        mix: null,
-        generations: [],
-      });
-      setScreen("library");
+      setScreen(profileHome(useAppStore.getState().profilesState));
       setOpen(false);
       setPending(null);
     } catch (e) {

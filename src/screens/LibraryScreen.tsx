@@ -1,3 +1,4 @@
+import { confirmAction, showMessage } from "../lib/confirmAction";
 import { useEffect, useState } from "react";
 import { ProjectSyncPanel } from "../components/ProjectSyncPanel";
 import { BatchGenerationPanel } from "../components/BatchGenerationPanel";
@@ -59,7 +60,7 @@ export function LibraryScreen() {
   }
 
   async function onDelete(id: string, title: string) {
-    if (!window.confirm(t("library.deleteConfirm", { title }))) return;
+    if (!(await confirmAction(t("library.deleteConfirm", { title }), t("library.delete")))) return;
     try {
       await api.deleteProject(id);
       await refreshLibrary(query || undefined);
@@ -163,7 +164,7 @@ export function LibraryScreen() {
                       <button
                         type="button"
                         onClick={() =>
-                          void api.revealProject(p.id).then((path) => window.alert(path))
+                          void api.revealProject(p.id).then((path) => showMessage(path))
                         }
                       >
                         {t("library.reveal")}

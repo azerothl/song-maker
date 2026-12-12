@@ -1,4 +1,7 @@
 {
+  "profiles.onboarding.firstTitle": "Create your first profile",
+  "profiles.onboarding.firstSubtitle": "Each profile keeps its own projects, settings and accepted licenses. You can add more profiles later.",
+  "profiles.onboarding.type.commercial.hint": "For songs you plan to release or sell. Fewer engines are available. Check each license before publishing.",
   "profiles.onboarding.title": "Choose a profile",
   "profiles.onboarding.subtitle": "Each profile has its own songs and accepted agreements. You can switch later, except during generation, separation, or export.",
   "profiles.onboarding.yours": "Your profiles",

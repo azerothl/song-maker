@@ -1,8 +1,10 @@
+import { confirmAction, showMessage } from "../lib/confirmAction";
 import { useEffect, useRef, useState } from "react";
+import { ProjectNameDialog } from "../components/ProjectNameDialog";
 import { ProjectSyncPanel } from "../components/ProjectSyncPanel";
 import { api } from "../lib/api";
 import { exportProjectAudio } from "../lib/exportMix";
-import { useAppStore } from "../store/appStore";
+import { useAppStore, type ProjectDestination } from "../store/appStore";
 import { ProfileKindBadge } from "../components/ProfileKindBadge";
 import { profileLocale, t } from "../ui/i18n";
 import { useUserLibrary } from "../lib/useUserLibrary";
@@ -36,52 +38,79 @@ function LibraryBookmarkIcon({ saved }: { saved: boolean }) {
 }
 
 export function ProjectsScreen() {
-  const projects = useAppStore((s) => s.projects);
+  const allProjects = useAppStore((s) => s.projects);
   const activeProfileId = useAppStore((s) => s.profilesState?.activeProfileId ?? null);
   const refreshLibrary = useAppStore((s) => s.refreshLibrary);
   const openProject = useAppStore((s) => s.openProject);
   const setError = useAppStore((s) => s.setError);
   const { library, commit: commitLibrary, loaded: libraryLoaded, saving: librarySaving } = useUserLibrary(activeProfileId, setError);
+  const destination = useAppStore((s) => s.projectDestination);
+  const [editing, setEditing] = useState<"new" | { id: string; title: string } | null>(null);
+  const menuRef = useRef<HTMLTableCellElement>(null);
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
-  const search = query.trim();
+  const search = query.trim().toLowerCase();
+  const projects = search
+    ? allProjects.filter((project) => project.title.toLowerCase().includes(search))
+    : allProjects;
   const [menuId, setMenuId] = useState<string | null>(null);
   const [syncProjectId, setSyncProjectId] = useState<string | null>(null);
   const savedTracks = library.tracks;
 
   useEffect(() => {
-    void refreshLibrary(search || undefined);
-  }, [search, refreshLibrary]);
+    void refreshLibrary().catch((error) => setError(String(error)));
+  }, [activeProfileId, refreshLibrary, setError]);
 
-  async function onNew() {
-    const title = window.prompt(t("projects.newNamePrompt"));
-    if (!title) return;
-    try {
-      const doc = await api.createProject(title);
-      await openProject(doc.id);
-    } catch (e) {
-      setError(String(e));
+  useEffect(() => {
+    if (!menuId) return;
+    function closeOutside(event: Event) {
+      if (!menuRef.current?.contains(event.target as Node)) setMenuId(null);
     }
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("focusin", closeOutside);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("focusin", closeOutside);
+    };
+  }, [menuId]);
+
+  function closeMenu() {
+    menuRef.current?.querySelector("button")?.focus();
+    setMenuId(null);
   }
 
-  async function onRename(id: string, current: string) {
-    const title = window.prompt(t("library.rename"), current);
-    if (!title) return;
-    try {
-      await api.renameProject(id, title);
-      await refreshLibrary(search || undefined);
-    } catch (e) {
-      setError(String(e));
+  async function saveName(title: string, workspace: ProjectDestination) {
+    if (!editing) return;
+    if (editing === "new") {
+      const doc = await api.createProject(title);
+      // The project already exists if loading the workspace fails. Avoid a second creation.
+      setEditing(null);
+      try {
+        await openProject(doc.id, { destination: workspace });
+        return;
+      } catch (error) {
+        setError(String(error));
+      }
+    } else {
+      const renamed = await api.renameProject(editing.id, title);
+      const { project, form } = useAppStore.getState();
+      if (project?.id === editing.id) {
+        useAppStore.setState({ project: renamed, form: { ...form, title: renamed.title } });
+      }
+      setEditing(null);
     }
+    await refreshLibrary().catch((error) => setError(String(error)));
   }
 
   async function onDelete(id: string, title: string) {
-    if (!window.confirm(t("projects.deleteConfirm", { title }))) return;
+    closeMenu();
+    if (!(await confirmAction(t("projects.deleteConfirm", { title }), t("library.delete")))) return;
     try {
       await api.deleteProject(id);
+      useAppStore.getState().forgetProject(id);
       const tracks = library.tracks.filter((track) => track.projectId !== id);
       await commitLibrary({ ...library, tracks });
-      await refreshLibrary(search || undefined);
+      await refreshLibrary();
     } catch (e) {
       setError(String(e));
     }
@@ -96,6 +125,13 @@ export function ProjectsScreen() {
     void commitLibrary({ ...library, tracks });
   }
 
+  const firstProject = !search && allProjects.length === 0;
+  const newButton = (
+    <button type="button" className="btn primary" onClick={() => setEditing("new")}>
+      {t("projects.new")}
+    </button>
+  );
+
   return (
     <div className="panel library">
       <header className="panel-header">
@@ -104,15 +140,11 @@ export function ProjectsScreen() {
             {t("nav.projects")}
             <ProfileKindBadge />
           </h1>
-          <p className="hint">{t("projects.intro")}</p>
+          {!firstProject && <p className="hint">{t(destination === "create" ? "projects.chooseCreate" : "projects.intro")}</p>}
         </div>
-        <div className="library-header-actions">
-          <button type="button" className="btn primary" onClick={() => void onNew()}>
-            {t("projects.new")}
-          </button>
-        </div>
+        {!firstProject && <div className="library-header-actions">{newButton}</div>}
       </header>
-      <label className="workspace-search">
+      <label className="workspace-search" hidden={firstProject}>
         <span>{t("projects.search")}</span>
         <input
           ref={searchRef}
@@ -137,7 +169,10 @@ export function ProjectsScreen() {
               {t("search.clear")}
             </button>
           ) : (
-            <p>{t("projects.emptyBody")}</p>
+            <>
+              <p>{t(destination === "create" ? "projects.chooseCreate" : "projects.emptyBody")}</p>
+              {newButton}
+            </>
           )}
         </div>
       ) : (
@@ -149,7 +184,7 @@ export function ProjectsScreen() {
               <th>{t("library.updated")}</th>
               <th>{t("library.status")}</th>
               <th>{t("projects.library")}</th>
-              <th />
+              <th>{t("projects.actionsColumn")}</th>
             </tr>
           </thead>
           <tbody>
@@ -159,7 +194,7 @@ export function ProjectsScreen() {
                   <button
                     type="button"
                     className="linkish"
-                    onClick={() => void openProject(p.id)}
+                    onClick={() => void openProject(p.id, { destination }).catch((error) => setError(String(error)))}
                   >
                     {p.title}
                   </button>
@@ -192,23 +227,38 @@ export function ProjectsScreen() {
                     </span>
                   )}
                 </td>
-                <td className="row-actions">
+                <td
+                  className="row-actions"
+                  ref={menuId === p.id ? menuRef : null}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape" && menuId === p.id) closeMenu();
+                  }}
+                >
                   <button
                     type="button"
                     className="btn ghost"
+                    aria-label={t("projects.actions", { title: p.title })}
+                    aria-expanded={menuId === p.id}
                     onClick={() => setMenuId(menuId === p.id ? null : p.id)}
                   >
                     ···
                   </button>
                   {menuId === p.id && (
-                    <div className="menu">
-                      <button type="button" onClick={() => void onRename(p.id, p.title)}>
+                    <div
+                      className="menu"
+                      onClick={(event) => {
+                        if ((event.target as Element).closest("button")) closeMenu();
+                      }}
+                    >
+                      <button type="button" onClick={() => setEditing({ id: p.id, title: p.title })}>
                         {t("library.rename")}
                       </button>
                       <button
                         type="button"
                         onClick={() =>
-                          void api.duplicateProject(p.id).then(() => refreshLibrary())
+                          void api.duplicateProject(p.id)
+                            .then(() => refreshLibrary())
+                            .catch((error) => setError(String(error)))
                         }
                       >
                         {t("library.duplicate")}
@@ -236,17 +286,14 @@ export function ProjectsScreen() {
                       <button
                         type="button"
                         onClick={() =>
-                          void api.revealProject(p.id).then((path) => window.alert(path))
+                          void api.revealProject(p.id).then((path) => showMessage(path)).catch((error) => setError(String(error)))
                         }
                       >
                         {t("library.reveal")}
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          setMenuId(null);
-                          setSyncProjectId(p.id);
-                        }}
+                        onClick={() => setSyncProjectId(p.id)}
                       >
                         {t("projects.sync")}
                       </button>
@@ -260,6 +307,14 @@ export function ProjectsScreen() {
             ))}
           </tbody>
         </table>
+      )}
+      {editing && (
+        <ProjectNameDialog
+          currentTitle={editing === "new" ? undefined : editing.title}
+          destination={destination}
+          onSave={saveName}
+          onCancel={() => setEditing(null)}
+        />
       )}
       {syncProjectId && (
         <ProjectSyncPanel

@@ -1,3 +1,4 @@
+import { confirmAction, chooseSyncVersion } from "../lib/confirmAction";
 import { useEffect, useMemo, useState } from "react";
 import {
   createEmptyEnvelope,
@@ -168,12 +169,7 @@ export function ProjectSyncPanel({ projectId, onClose }: ProjectSyncPanelProps) 
       root,
       backend,
       keyBytes,
-      onConflict: async (path) => {
-        const choice = window.confirm(
-          `Conflit sur ${path}.\nOK = garder local (écrase distant)\nAnnuler = garder distant`,
-        );
-        return choice ? "keep-local" : "keep-remote";
-      },
+      onConflict: chooseSyncVersion,
     });
   }, [
     prefs.endpointBaseUrl,
@@ -237,7 +233,7 @@ export function ProjectSyncPanel({ projectId, onClose }: ProjectSyncPanelProps) 
 
   const onDeleteRemote = async () => {
     if (!projectId || !prefs.syncEnabled) return;
-    if (!window.confirm(t("phase4.sync.confirmDelete"))) return;
+    if (!(await confirmAction(t("phase4.sync.confirmDelete"), t("library.delete")))) return;
     setBusy(true);
     try {
       const result = await client.deleteRemote(projectId);

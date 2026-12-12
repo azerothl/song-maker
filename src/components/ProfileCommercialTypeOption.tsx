@@ -1,8 +1,6 @@
-import {
-  COMMERCIAL_PROFILE_DESCRIPTION_FR,
-  type CommercialCreationState,
-} from "@song-maker/stem-providers";
-import { commercialUnavailableReasonFr } from "../lib/profileCommercialCreation";
+import type { CommercialCreationState } from "@song-maker/stem-providers";
+import { profileLocale, t } from "../ui/i18n";
+import { commercialUnavailableReasonEn, commercialUnavailableReasonFr } from "../lib/profileCommercialCreation";
 
 type Props = {
   state: CommercialCreationState;
@@ -39,7 +37,7 @@ export function ProfileCommercialTypeOption({
         onChange={onSelect}
       />
       <span className="profile-type-label">{name}</span>
-      <span className="profile-type-hint">{COMMERCIAL_PROFILE_DESCRIPTION_FR}</span>
+      <span className="profile-type-hint">{t("profiles.onboarding.type.commercial.hint")}</span>
       {state.showUnavailableReason ? (
         <span
           id={reasonId}
@@ -49,7 +47,7 @@ export function ProfileCommercialTypeOption({
           <span className="profile-commercial-unavailable-icon" aria-hidden="true">
             i
           </span>
-          {commercialUnavailableReasonFr()}
+          {profileLocale() === "en" ? commercialUnavailableReasonEn() : commercialUnavailableReasonFr()}
         </span>
       ) : null}
     </label>

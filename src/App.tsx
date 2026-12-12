@@ -312,7 +312,7 @@ export function Sidebar() {
     : t("nav.collapseMenuShortcutTitle");
   const autoCollapsed = narrow && collapsed;
   const goToStudio = () => setScreen(project ? "studio" : "projects");
-  const goToCreate = () => setScreen(project ? "create" : "projects");
+  const goToCreate = () => project ? setScreen("create") : setScreen("projects", "create");
 
   return (
     <aside
@@ -615,7 +615,7 @@ export default function App() {
         )}
         <ProfileMigrationBanner />
         {screen === "profiles" && <ProfileOnboardingScreen />}
-        {screen === "splash" && <SplashScreen />}
+        {screen === "splash" && profileBoot && profilesState?.onboardingComplete !== false && <SplashScreen />}
         {screen === "library" && <UserLibraryScreen />}
         {screen === "projects" && <ProjectsScreen />}
         {(screen === "song" || screen === "studio" || screen === "create") && (

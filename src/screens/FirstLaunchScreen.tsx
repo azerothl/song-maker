@@ -44,6 +44,7 @@ import {
   parsePack,
   packModelBytes,
   persistMixOnlySkip,
+  profileHome,
   queuedFileStatusFr,
   remainingAfterResumeLabel,
   resolveFirstLaunchView,
@@ -250,7 +251,7 @@ export function FirstLaunchScreen() {
     setGpu(gpuInfo);
     const current = useAppStore.getState();
     if (setupComplete(current.health) || isMixOnlySkipped()) {
-      setScreen("library");
+      setScreen(profileHome(useAppStore.getState().profilesState));
       return;
     }
     const nextPack = parsePack(
@@ -404,7 +405,7 @@ export function FirstLaunchScreen() {
         accepted || Boolean(settings?.yue2LicenseAccepted),
       );
       await Promise.all([refreshHealth(), refreshSettings()]);
-      setScreen("library");
+      setScreen(profileHome(useAppStore.getState().profilesState));
     } catch (reason) {
       setError(invokeError(reason));
       await refreshHealth();
@@ -435,7 +436,7 @@ export function FirstLaunchScreen() {
 
   function continuerSansGeneration() {
     persistMixOnlySkip();
-    setScreen("library");
+    setScreen(profileHome(useAppStore.getState().profilesState));
   }
 
   function ouvrirWorker() {
