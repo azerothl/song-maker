@@ -32,6 +32,7 @@ import {
 } from "../lib/score";
 import { SoftSynth, type InstrumentProgram } from "../lib/midiInstrument";
 import { renderVst3Audition } from "../lib/midiMixRender";
+import { createPencilStroke, scaleDegree } from "../lib/pianoRollTools";
 import { midiPitchName } from "../lib/midiPitchName";
 import { clampPianoDurationDelta, movePianoNotes, quantizePianoNotes, replaceVoiceNotes, resizePianoNotes } from "../lib/pianoRollEdits";
 import { t } from "../ui/i18n";
@@ -77,6 +78,8 @@ const QUANTIZE_TICKS = 120;
 const PIANO_KEYBOARD_WIDTH = 56;
 const PIANO_RULER_HEIGHT = 28;
 const ZOOM_LEVELS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+const ROW_SIZES = [0, 12, 18, 24, 32];
+const TOUCH_ROW_SIZES = [0, 56, 68];
 const COMMON_METERS = ["2/2", "3/2", "2/4", "3/4", "4/4", "5/4", "6/4", "7/4", "3/8", "5/8", "6/8", "7/8", "9/8", "11/8", "12/8"];
 
 type Props = {
@@ -102,7 +105,12 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
   const useCompactRows = compactRows && !coarsePointer;
   const [viewportHeight, setViewportHeight] = useState(0);
   const fittedRowHeight = Math.floor((viewportHeight - PIANO_RULER_HEIGHT) / (PITCH_MAX - PITCH_MIN + 1));
-  const ROW_H = coarsePointer ? NOTE_HIT_PX : useCompactRows ? Math.max(7, fittedRowHeight) : 14;
+  const [rowSize, setRowSize] = useState(0);
+  const rowSizes = coarsePointer ? TOUCH_ROW_SIZES : ROW_SIZES;
+  const ROW_H = rowSize || (coarsePointer ? NOTE_HIT_PX : useCompactRows ? Math.max(7, fittedRowHeight) : 14);
+  const [pencil, setPencil] = useState(false);
+  const [preview, setPreview] = useState<{ column: number; pitch: number }[]>([]);
+  const [scale, setScale] = useState("off");
   const noteHitHeightPx = ROW_H;
   const defaultVoice = primaryVoiceId(document);
   const [internalVoiceId, setInternalVoiceId] = useState<string | null>(initialVoiceId ?? defaultVoice);
@@ -172,6 +180,14 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
   const [chordTick, setChordTick] = useState(0);
   const tempo = document.tempoMap[0]?.quarterBpm ?? 120;
   const key = document.keySignatures[0] ?? { tick: 0, tonic: "C", mode: "major" as ModeName };
+  const [root, mode] = scale.split("/");
+  const guide = scale === "project" ? key : { tonic: root, mode: mode as ModeName };
+  const showGuide = arrangementVoiceIds && scale !== "off";
+  const flats = Boolean(showGuide && (guide.tonic.includes("b") || guide.tonic === "F" ||
+    (guide.mode === "minor" && ["C", "D", "G"].includes(guide.tonic))));
+  function degree(pitch: number) {
+    return showGuide ? scaleDegree(pitch, guide.tonic, guide.mode) : undefined;
+  }
   const meter = document.timeSignatures.find(signature => signature.tick === 0) ?? {
     tick: 0,
     numerator: 4,
@@ -195,6 +211,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
   const gridRef = useRef<HTMLDivElement>(null);
   const scrollRafRef = useRef<number | null>(null);
   const centeredVoiceIdRef = useRef<string | null>(null);
+  const verticalAnchor = useRef<{ row: number; offset: number } | null>(null);
   const hScrollRef = useRef({ left: 0, width: 844 });
   const [hScroll, setHScroll] = useState({ left: 0, width: 844 });
 
@@ -302,10 +319,26 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     }
   }, [document, voiceId, setVoiceId]);
 
-  useEffect(() => {
+  const changeRowSize = useCallback((size: number, cursorY?: number) => {
+    const el = scrollRef.current;
+    if (!el || size === rowSize) return;
+    const offset = Math.max(0, cursorY ?? (el.clientHeight - PIANO_RULER_HEIGHT) / 2);
+    verticalAnchor.current = { row: (el.scrollTop + offset) / ROW_H, offset };
+    setRowSize(size);
+  }, [ROW_H, rowSize]);
+
+  useLayoutEffect(() => {
     const el = scrollRef.current;
     const centerKey = `${voice?.id}:${pitchBounds.min}:${pitchBounds.max}:${ROW_H}`;
-    if (!el || !voice || centeredVoiceIdRef.current === centerKey) return;
+    const anchor = verticalAnchor.current;
+    verticalAnchor.current = null;
+    if (!el || !voice) return;
+    if (anchor) {
+      centeredVoiceIdRef.current = centerKey;
+      el.scrollTop = anchor.row * ROW_H - anchor.offset;
+      return;
+    }
+    if (centeredVoiceIdRef.current === centerKey) return;
     centeredVoiceIdRef.current = centerKey;
     const targetTop =
       (pitchBounds.max - pitchBounds.center) * ROW_H +
@@ -315,7 +348,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
       Math.max(0, el.scrollHeight - el.clientHeight),
       Math.max(0, targetTop),
     );
-  }, [voice, pitchBounds, ROW_H]);
+  }, [voice, pitchBounds, ROW_H, rowSize]);
 
   useEffect(() => {
     clearFocusedNote();
@@ -325,6 +358,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     setPendingQuantize(false);
     setDrag(null);
     setMarquee(null);
+    setPreview([]);
     return () => {
       session.current?.abort();
     };
@@ -461,14 +495,20 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     function wheel(event: WheelEvent) {
       if (!(event.ctrlKey || event.metaKey) || !event.deltaY) return;
       event.preventDefault();
+      if (event.buttons) return;
+      const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect();
+      if (event.shiftKey) {
+        const next = rowSizes[rowSizes.indexOf(rowSize) - Math.sign(event.deltaY)];
+        if (next !== undefined) changeRowSize(next, event.clientY - bounds.top - PIANO_RULER_HEIGHT);
+        return;
+      }
       const next = ZOOM_LEVELS[ZOOM_LEVELS.indexOf(zoom) - Math.sign(event.deltaY)];
       if (!next) return;
-      const left = (event.currentTarget as HTMLElement).getBoundingClientRect().left;
-      changeZoom(next, Math.max(0, event.clientX - left - PIANO_KEYBOARD_WIDTH));
+      changeZoom(next, Math.max(0, event.clientX - bounds.left - PIANO_KEYBOARD_WIDTH));
     }
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
-  }, [studio, zoom, changeZoom]);
+  }, [studio, zoom, changeZoom, changeRowSize, rowSize, rowSizes]);
 
   useLayoutEffect(() => {
     if (zoomAnchor.current === null || !scrollRef.current) return;
@@ -537,7 +577,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
   }
 
   function onCanvasClick(e: MouseEvent<HTMLDivElement>) {
-    if (!voiceId || !voice) return;
+    if (!voiceId || !voice || pencil) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
@@ -598,6 +638,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
   }
 
   function onNotePointerDown(e: PointerEvent<HTMLButtonElement>, note: PianoNote) {
+    if (pencil && !e.shiftKey && !e.ctrlKey && !e.metaKey) return;
     e.stopPropagation();
     if (!voice || e.button !== 0 || !e.isPrimary || e.shiftKey || e.ctrlKey || e.metaKey) return;
     const resize = e.target instanceof Element && e.target.closest(".piano-note-resize") !== null;
@@ -645,6 +686,46 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     target.addEventListener("lostpointercapture", finish, options);
   }
 
+  function startStroke(e: PointerEvent<HTMLDivElement>, controller: AbortController, track: ScoreVoice) {
+    const target = e.currentTarget;
+    const pointerId = e.pointerId;
+    const stroke = createPencilStroke(track.notes, editStep);
+    let cells: typeof preview = [];
+    function paint(event: { clientX: number; clientY: number; pointerId: number }) {
+      if (event.pointerId !== pointerId) return;
+      const rect = target.getBoundingClientRect();
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      if (x < 0 || x >= rect.width || y < 0 || y >= rect.height) return;
+      const next = stroke({ column: Math.floor(x / (pxPerTick * editStep)), pitch: yToPitch(y) });
+      if (!next) return;
+      cells = next;
+      setPreview(cells);
+    }
+    function finish(event: globalThis.PointerEvent) {
+      if (event.pointerId !== pointerId) return;
+      if (event.type === "pointerup") paint(event);
+      controller.abort();
+      if (event.type !== "pointerup" || !cells.length) return;
+      const added = cells.map(({ column, pitch }) => ({
+        id: `n-${crypto.randomUUID()}`, startTick: column * editStep, durationTick: editStep, pitch, velocity: 90,
+      }));
+      editNotes([...track.notes, ...added]);
+      setSelection(new Set(added.map(note => note.id)));
+      setSelectedId(added[0].id);
+      setPasteAt(added[0].startTick);
+      setTransposeOffset(0);
+      if (added.length === 1) audition(added[0].pitch);
+    }
+    const options = { signal: controller.signal };
+    controller.signal.addEventListener("abort", () => setPreview([]), { once: true });
+    target.addEventListener("pointermove", paint, options);
+    target.addEventListener("pointerup", finish, options);
+    target.addEventListener("pointercancel", finish, options);
+    target.addEventListener("lostpointercapture", finish, options);
+    paint(e);
+  }
+
   function onGridPointerDown(e: PointerEvent<HTMLDivElement>) {
     if (!voice || e.button !== 0 || !e.isPrimary) return;
     const target = e.currentTarget;
@@ -658,6 +739,11 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     const controller = new AbortController();
     session.current = controller;
     target.setPointerCapture(pointerId);
+    if (pencil && !extend) {
+      e.preventDefault();
+      startStroke(e, controller, voice);
+      return;
+    }
     let box: typeof marquee = null;
     const options = { signal: controller.signal };
     const move = (ev: globalThis.PointerEvent) => {
@@ -794,6 +880,25 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
     if (e.defaultPrevented || (target !== e.currentTarget && !target.matches(".piano-note"))) return;
     if (!voice) return;
     const command = e.ctrlKey || e.metaKey;
+    if (studio && !command && !e.altKey && (e.key.toLowerCase() === "b" || (pencil && e.key === "Escape"))) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) {
+        session.current?.abort();
+        setMarquee(null);
+        setDrag(null);
+        setPencil(!pencil);
+      }
+      return;
+    }
+    if (preview.length) {
+      // Do not change the score underneath a provisional stroke.
+      if (command || e.key.startsWith("Arrow") || e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      return;
+    }
     if (command) {
       const key = e.key.toLowerCase();
       if (!["a", "c", "x", "v", "d", "z", "y"].includes(key)) return;
@@ -838,7 +943,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
       tabIndex={0}
       onKeyDown={onKeyDown}
       role="application"
-      aria-label={t("score.pianoHint")}
+      aria-label={t(pencil ? "production.midi.pencilHint" : "score.pianoHint")}
     >
       <div className="piano-toolbar">
         <div className="piano-toolbar-main">
@@ -910,6 +1015,39 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
               </details>}
             </div>
           )}
+          {studio && <div className="piano-note-tools piano-drawing-tools" role="group" aria-label={t("production.midi.drawing")}>
+            <button type="button" className="btn piano-pencil" aria-pressed={pencil} aria-keyshortcuts="B"
+              title={t("production.midi.pencilHint")} onClick={() => {
+                setPencil(!pencil);
+                rollRef.current?.focus({ preventScroll: true });
+              }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                strokeWidth="2" strokeLinejoin="round" aria-hidden="true">
+                <path d="M3 21l5-1L21 7l-4-4L4 16zM14 6l4 4" />
+              </svg>
+              {t("production.midi.pencil")}
+            </button>
+            <label title={t("production.midi.verticalHint")}>{t("production.midi.rows")}
+              <select aria-label={t("production.midi.verticalZoom")} value={rowSize}
+                onChange={event => changeRowSize(Number(event.target.value))}>
+                {rowSizes.map(size => <option key={size} value={size}>{size ? `${size} px` : "Auto"}</option>)}
+              </select>
+            </label>
+            <label title={t("production.midi.scaleHint")}>{t("production.midi.scale")}
+              <select aria-label={t("production.midi.scale")} value={scale} onChange={event => setScale(event.target.value)}>
+                <option value="off">{t("production.midi.noScale")}</option>
+                <option value="project">{t("production.midi.scoreScale", {
+                  tonic: key.tonic, mode: t(key.mode === "minor" ? "production.midi.minor" : "production.midi.major"),
+                })}</option>
+                {(["major", "minor"] as const).map(mode => {
+                  const label = t(mode === "minor" ? "production.midi.minor" : "production.midi.major");
+                  return <optgroup key={mode} label={label}>
+                    {TONICS.map(tonic => <option key={tonic} value={tonic + "/" + mode}>{tonic} {label}</option>)}
+                  </optgroup>;
+                })}
+              </select>
+            </label>
+          </div>}
           {(studio || selectedNote || (voice?.notes.length ?? 0) > 0) && (
             <div className="piano-note-tools" role="group" aria-label={t("score.piano.noteTools")}>
               {(studio || selectedNote) && (
@@ -973,7 +1111,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
               )}
             </div>
           )}
-          <span className="hint">{t("score.pianoHint")}{studio && " · " + t("production.midi.gridHelp")}</span>
+          <span className="hint">{pencil ? t("production.midi.pencilHint") : t("score.pianoHint") + (studio ? " · " + t("production.midi.gridHelp") : "")}</span>
         </div>
 
         {!arrangementVoiceIds && <details className="piano-advanced-settings">
@@ -1264,27 +1402,31 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
             {Array.from({ length: pitchBounds.max - pitchBounds.min + 1 }, (_, i) => {
               const pitch = pitchBounds.max - i;
               const black = [1, 3, 6, 8, 10].includes(pitch % 12);
-              const pitchName = midiPitchName(pitch);
+              const pitchName = midiPitchName(pitch, flats);
+              const rowDegree = degree(pitch);
+              const scaleLabel = rowDegree === "root" ? t("production.midi.root")
+                : rowDegree === "in" ? t("production.midi.inScale") : "";
               return (
                 <button
                   type="button"
                   key={pitch}
+                  data-scale={rowDegree}
                   className={`piano-key ${black ? "black" : "white"} ${pitch % 12 === 0 ? "octave" : ""}`}
                   style={{ height: ROW_H, minHeight: ROW_H, flex: `0 0 ${ROW_H}px` }}
-                  aria-label={t("score.piano.keyAria", { pitchName })}
+                  aria-label={t("score.piano.keyAria", { pitchName }) + (scaleLabel ? " · " + scaleLabel : "")}
                   onClick={(event) => {
                     event.stopPropagation();
                     audition(pitch);
                   }}
                 >
-                  {pitch % 12 === 0 && <span>{pitchName}</span>}
+                  {(pitch % 12 === 0 || rowDegree === "root" || (studio && ROW_H >= 18)) && <span>{pitchName}</span>}
                 </button>
               );
             })}
           </div>
           <div
             ref={gridRef}
-            className="piano-grid"
+            className={pencil ? "piano-grid is-drawing" : "piano-grid"}
             style={{ width, height }}
             onClick={onCanvasClick}
             onPointerDown={onGridPointerDown}
@@ -1295,6 +1437,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
             return (
               <div
                 key={pitch}
+                data-scale={degree(pitch)}
                 className={`piano-row ${black ? "black" : ""} ${pitch % 12 === 0 ? "octave" : ""}`}
                 style={{ top: i * ROW_H, height: ROW_H }}
               />
@@ -1329,10 +1472,16 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
           {arrangementVoiceIds && <span ref={playhead} className="piano-playhead" aria-hidden="true" />}
           {marquee && <span className="piano-selection-box" aria-hidden="true"
             style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }} />}
+          {preview.map(({ column, pitch }) => (
+            <span className="piano-draft" key={column * 128 + pitch} aria-hidden="true" style={{
+              left: column * editStep * pxPerTick, width: editStep * pxPerTick,
+              top: pitchToY(pitch), height: ROW_H,
+            }} />
+          ))}
           {visibleNotes.map((n) => {
             const selected = selection.has(n.id);
             const moving = drag?.ids.has(n.id) ? drag : null;
-            const pitchName = midiPitchName(n.pitch);
+            const pitchName = midiPitchName(n.pitch, flats);
             return (
               <button
                 type="button"
@@ -1385,7 +1534,7 @@ export function PianoRoll({ document, onChange, onError, initialVoiceId, compact
           <div className="piano-velocity-track" style={{ width }}>
             {visibleNotes.map(note => <button key={note.id} type="button"
               className="piano-velocity-bar" aria-pressed={selection.has(note.id)}
-              aria-label={t("production.midi.velocityNote", { pitch: midiPitchName(note.pitch), tick: note.startTick, value: note.velocity })}
+              aria-label={t("production.midi.velocityNote", { pitch: midiPitchName(note.pitch, flats), tick: note.startTick, value: note.velocity })}
               style={{ left: note.startTick * pxPerTick, height: `${Math.max(14, note.velocity / 127 * 100)}%` }}
               onPointerDown={event => {
                 if (!event.isPrimary || event.button !== 0 || event.shiftKey || event.ctrlKey || event.metaKey) return;

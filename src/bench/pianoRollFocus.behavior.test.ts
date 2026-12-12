@@ -45,6 +45,61 @@ describe("piano roll focus (virtualisation)", () => {
     }
   });
 
+  it("Studio pencil previews, cancels and undoes a stroke as one edit", { timeout: IT_TIMEOUT_MS }, async () => {
+    activeServer = await startCaptureViteServer(PORT);
+    await waitServer(BASE);
+    await withPage(async page => {
+      await page.goto(captureBaseUrl(PORT, "piano-roll-a11y-capture.html") + "?studio");
+      const roll = page.locator(".studio-piano-roll");
+      const tools = roll.locator(".piano-drawing-tools");
+      const rows = tools.locator("select").first();
+      const scale = tools.locator("select").last();
+      const notes = roll.locator(".piano-note");
+      await scale.selectOption("A/minor");
+      assert.ok(await roll.locator('.piano-row[data-scale="root"]').count() >= 3);
+      assert.equal(await roll.locator('.piano-key[data-scale="root"]').first().innerText(), "A5");
+      await scale.selectOption("Bb/minor");
+      assert.equal(await roll.locator('.piano-key[data-scale="root"]').first().innerText(), "Bb5");
+      await scale.selectOption("off");
+      assert.equal(await roll.locator(".piano-row[data-scale]").count(), 0);
+      await rows.selectOption("24");
+      assert.equal(await notes.first().evaluate(el => el.style.height), "24px");
+      const scroll = roll.locator(".piano-scroll");
+      await scroll.dispatchEvent("wheel", { ctrlKey: true, shiftKey: true, deltaY: 120, clientY: 240 });
+      assert.equal(await rows.inputValue(), "18");
+      await roll.locator(".piano-grid-control select").selectOption("2");
+      await tools.locator("button").click();
+      const canvas = roll.locator(".piano-grid");
+      await scroll.scrollIntoViewIfNeeded();
+      const { x, y, step } = await canvas.evaluate(el => {
+        const bounds = el.getBoundingClientRect();
+        const viewport = el.closest(".piano-scroll")!.getBoundingClientRect();
+        const step = parseFloat((el.querySelector(".piano-snap-lines") as HTMLElement).style.backgroundSize);
+        return { x: bounds.left + step * 12.5, y: viewport.top + 88, step };
+      });
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 4 * step, y);
+      await roll.locator(".piano-draft").nth(4).waitFor();
+      assert.equal(await notes.count(), 4);
+      await page.keyboard.press("Escape");
+      await page.mouse.up();
+      assert.equal(await roll.locator(".piano-draft").count(), 0);
+      assert.equal(await notes.count(), 4);
+      await page.keyboard.press("b");
+      assert.equal(await tools.locator("button").getAttribute("aria-pressed"), "true");
+      await page.mouse.down();
+      await page.mouse.move(x, y);
+      await page.mouse.up();
+      await roll.locator(".piano-note.selected").nth(4).waitFor();
+      assert.equal(await notes.count(), 9);
+      await page.keyboard.press("Control+z");
+      assert.equal(await notes.count(), 4);
+      await page.keyboard.press("Control+y");
+      assert.equal(await notes.count(), 9);
+    });
+  });
+
   it("Studio edits use the visible grid and default to quantizing the selection", { timeout: IT_TIMEOUT_MS }, async () => {
     activeServer = await startCaptureViteServer(PORT);
     await waitServer(BASE);
