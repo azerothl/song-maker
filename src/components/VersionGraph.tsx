@@ -1,3 +1,4 @@
+import { confirmAction } from "../lib/confirmAction";
 import { useMemo } from "react";
 import type { GenerationSummary, ScoreSummary } from "../lib/types";
 import { t } from "../ui/i18n";
@@ -173,8 +174,8 @@ export function VersionGraph({
                   type="button"
                   className="btn ghost"
                   disabled={active}
-                  onClick={() => {
-                    if (window.confirm(t("generations.useHint"))) {
+                  onClick={async () => {
+                    if (await confirmAction(t("generations.useHint"), t("generations.use"))) {
                       onUse(g.id);
                     }
                   }}

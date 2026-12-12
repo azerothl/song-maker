@@ -956,6 +956,9 @@ pub struct PlaybackStem {
     pub name: String,
     pub track_id: String,
     pub path: String,
+    /// Absolute file for each distinct clip source on multi-file tracks.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub source_paths: std::collections::BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isolation_original: Option<String>,
 }

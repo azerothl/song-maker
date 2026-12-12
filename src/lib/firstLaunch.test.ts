@@ -29,11 +29,28 @@ import {
   licenseAllowsDownload,
   modelPackVramFailureRisk,
   parsePack,
+  profileHome,
   queuedFileStatusFr,
   resolveFirstLaunchView,
   vramBarPercent,
 } from "./firstLaunch.ts";
 import { t } from "../ui/i18n.ts";
+
+it("only profiles without projects start in Projects", () => {
+  const profile = {
+    id: "p1", name: "Mix", kind: "hobby" as const, projectCount: 0,
+    acceptedContractCount: 0, isLastUsed: false, isActive: true,
+  };
+  const state = {
+    profiles: [profile], activeProfileId: profile.id, lastUsedProfileId: null,
+    onboardingComplete: true, migrationBannerVisible: false,
+    commercialCreationAllowed: false, maxProfiles: 6,
+  };
+  assert.equal(profileHome(state), "projects");
+  profile.projectCount = 1;
+  assert.equal(profileHome(state), "library");
+  assert.equal(profileHome(null), "library");
+});
 
 function gpu(partial: Partial<SetupGpuInfo>): SetupGpuInfo {
   return {

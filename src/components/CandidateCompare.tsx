@@ -1,3 +1,4 @@
+import { confirmAction } from "../lib/confirmAction";
 import {
   createCandidateComparer,
   type CandidateCompareView,
@@ -192,9 +193,9 @@ export function CandidateCompare({
                     type="button"
                     className="btn ghost"
                     disabled={busy || (active && !onOpenStudio)}
-                    onClick={() => {
+                    onClick={async () => {
                       if (onOpenStudio) onOpenStudio(c.id);
-                      else if (!active && window.confirm(t("generations.useHint"))) onUse(c.id);
+                      else if (!active && (await confirmAction(t("generations.useHint"), t("generations.use")))) onUse(c.id);
                     }}
                   >
                     {t(onOpenStudio ? "takes.openStudio" : "generations.use")}

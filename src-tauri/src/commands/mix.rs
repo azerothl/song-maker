@@ -700,6 +700,48 @@ fn isolation_original(
     Some(original.display().to_string())
 }
 
+fn playback_stem(
+    folder: &Path,
+    mix: &MixDoc,
+    track: &MixTrack,
+) -> Result<Option<PlaybackStem>, String> {
+    let mut source_paths = std::collections::BTreeMap::new();
+    for clip in &track.clips {
+        if clip.source_path.is_empty() || source_paths.contains_key(&clip.source_path) {
+            continue;
+        }
+        let abs = folder.join(&clip.source_path);
+        source_paths.insert(clip.source_path.clone(), abs.display().to_string());
+    }
+    let Some(active) = track
+        .clips
+        .iter()
+        .find(|c| c.take_active && !c.source_path.is_empty())
+    else {
+        return Ok(None);
+    };
+    let abs = Path::new(&source_paths[&active.source_path]);
+    if !abs.is_file() {
+        // Skip moved user originals, but never substitute an inactive recording.
+        if track.ai_separated || source_paths.len() > 1 {
+            return Err(format!("Stem manquant : {}", abs.display()));
+        }
+        return Ok(None);
+    }
+    Ok(Some(PlaybackStem {
+        role: track.role.clone(),
+        name: track.name.clone(),
+        track_id: track.id.clone(),
+        path: abs.display().to_string(),
+        isolation_original: isolation_original(folder, mix, track, abs),
+        source_paths: if source_paths.len() > 1 {
+            source_paths
+        } else {
+            Default::default()
+        },
+    }))
+}
+
 /// Chemins absolus de la prise active et des stems / pistes utilisateur float32 pour Web Audio.
 #[tauri::command]
 pub fn playback_sources(id: String) -> Result<PlaybackSources, String> {
@@ -718,31 +760,9 @@ pub fn playback_sources(id: String) -> Result<PlaybackSources, String> {
                 .map_err(|e| e.to_string())?;
         let mut stems = Vec::new();
         for track in &mix.tracks {
-            let Some(clip) = track.clips.first() else {
-                continue;
-            };
-            if clip.source_path.is_empty() {
-                continue;
+            if let Some(stem) = playback_stem(&folder, &mix, track)? {
+                stems.push(stem);
             }
-            let abs = if Path::new(&clip.source_path).is_absolute() {
-                PathBuf::from(&clip.source_path)
-            } else {
-                folder.join(&clip.source_path)
-            };
-            if !abs.is_file() {
-                // AI stems must exist; skip missing user originals that were moved.
-                if track.ai_separated {
-                    return Err(format!("Stem manquant : {}", abs.display()));
-                }
-                continue;
-            }
-            stems.push(PlaybackStem {
-                role: track.role.clone(),
-                name: track.name.clone(),
-                track_id: track.id.clone(),
-                path: abs.display().to_string(),
-                isolation_original: isolation_original(&folder, &mix, track, &abs),
-            });
         }
         if !stems.is_empty() {
             let label = match (&gen_id, gen_wav_ok) {
@@ -1314,5 +1334,33 @@ mod export_pack_tests {
         assert_eq!(std::fs::read(audio).unwrap(), b"RIFF-fake");
         assert_eq!(std::fs::read(json).unwrap(), br#"{"bitDepth":16}"#);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod playback_tests {
+    use super::*;
+
+    #[test]
+    fn loop_take_uses_selected_recording_even_if_first_file_is_missing() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut mix = crate::mix::empty_mix("mix");
+        let mut track = crate::mix::append_user_audio_takes(
+            &mut mix,
+            &[
+                ("missing.wav", "a", 100, "first"),
+                ("Cargo.toml", "b", 100, "last"),
+            ],
+            "takes",
+            0,
+            None,
+        );
+        let stem = playback_stem(folder, &mix, &track).unwrap().unwrap();
+        assert_eq!(Path::new(&stem.path), folder.join("Cargo.toml"));
+        assert_eq!(stem.source_paths["Cargo.toml"], stem.path);
+        assert_eq!(stem.source_paths.len(), 2);
+        track.clips[0].take_active = true;
+        track.clips[1].take_active = false;
+        assert!(playback_stem(folder, &mix, &track).is_err());
     }
 }

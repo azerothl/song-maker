@@ -90,9 +90,9 @@ export function setProductionDiskPersist(
   diskPersist = fn;
 }
 
-function storageKey(mixId: string): string {
-  return projectScope == null ? `${STORAGE_PREFIX}${mixId}`
-    : `${STORAGE_PREFIX}project:${encodeURIComponent(projectScope)}:mix:${encodeURIComponent(mixId)}`;
+function storageKey(mixId: string, scope = projectScope): string {
+  return scope == null ? `${STORAGE_PREFIX}${mixId}`
+    : `${STORAGE_PREFIX}project:${encodeURIComponent(scope)}:mix:${encodeURIComponent(mixId)}`;
 }
 
 /** Mix IDs are local to each project. Never reuse another project's cache or undo. */
@@ -388,10 +388,10 @@ function persistOverlay(next: ProductionOverlay | null) {
   }
 }
 
-export function loadProductionOverlay(mixId: string): ProductionOverlay | null {
+export function loadProductionOverlay(mixId: string, scope = projectScope): ProductionOverlay | null {
   if (typeof localStorage === "undefined") return null;
   try {
-    const raw = localStorage.getItem(storageKey(mixId));
+    const raw = localStorage.getItem(storageKey(mixId, scope));
     if (!raw) return null;
     return normalizeProductionOverlay(JSON.parse(raw), mixId);
   } catch {

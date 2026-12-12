@@ -1,3 +1,4 @@
+import type { ProfilesState } from "./profilesTypes";
 import type {
   AccelerationKind,
   HealthSnapshot,
@@ -90,6 +91,11 @@ export function clearMixOnlySkip(): void {
   } catch {
     /* ignore quota / private mode */
   }
+}
+
+export function profileHome(state: ProfilesState | null): "projects" | "library" {
+  const active = state?.profiles.find((profile) => profile.id === state.activeProfileId);
+  return active?.projectCount === 0 ? "projects" : "library";
 }
 
 export function setupComplete(health: HealthSnapshot | null): boolean {

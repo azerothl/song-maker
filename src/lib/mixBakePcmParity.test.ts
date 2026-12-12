@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createMixProductionToolkit } from "@song-maker/mix-production";
-import { bakeMixPcm } from "./mixBridge";
+import { bakeMixPcm, decodeMixStems } from "./mixBridge";
 import {
   getProductionToolkit,
   setProductionOverlay,
@@ -134,6 +134,58 @@ function miniFixture(): {
 }
 
 describe("mix bake PCM parity (#234)", () => {
+  it("exports the selected take and places distinct recordings once before inserts", async () => {
+    const { mix } = miniFixture();
+    const [track] = mix.tracks;
+    mix.tracks = [track];
+    const clip = { ...track.clips[0], durationMs: 10 };
+    track.clips = [
+      { ...clip, id: "inactive", sourcePath: "a", takeActive: false },
+      { ...clip, id: "selected", sourcePath: "b", takeActive: true },
+    ];
+    const sources = { mode: "stems", label: "takes", stems: [{
+      trackId: track.id, name: track.name, role: track.role, path: "old",
+      sourcePaths: { a: "old", b: "new" },
+    }] };
+    const reads: string[] = [];
+    // Simulate file decoding only. The actual placement and bake run below.
+    Object.assign(globalThis, {
+      window: { __TAURI_INTERNALS__: { convertFileSrc(path: string) {
+        reads.push(path);
+        return path === "new" ? "data:audio/wav,%02" : "data:audio/wav,%01";
+      } } },
+      AudioContext: class {
+        sampleRate = mix.sampleRate;
+        async close() {}
+        async decodeAudioData(bytes: ArrayBuffer) {
+          const samples = new Float32Array(480).fill(new Uint8Array(bytes)[0] / 8);
+          return { sampleRate: this.sampleRate, numberOfChannels: 1, getChannelData: () => samples };
+        }
+      },
+    });
+    try {
+      const decode = () => decodeMixStems(sources, mix, { prepareExport: true });
+      const selected = await decode();
+      assert.deepEqual(reads, ["new"]);
+      assert.equal(selected.stems[0].left[0], 0.25);
+      assert.equal(selected.renderMix, mix);
+
+      track.clips.push({ ...clip, id: "next", sourcePath: "a", startMs: 10 });
+      const { stems, renderMix } = await decode();
+      assert.deepEqual(reads, ["new", "new", "old"]);
+      assert.equal(track.clips.length, 3);
+      assert.equal(renderMix.tracks[0].clips.length, 0);
+      assert.equal(stems[0].left.length, 960);
+      const { pcm } = bakeMixPcmCore(renderMix, stems, createMixProductionToolkit(), {});
+      assert.ok(pcm[0] > 0);
+      assert.equal(pcm[0], 2 * pcm[480 * 2]);
+      assert.equal(pcm[1], 2 * pcm[480 * 2 + 1]);
+    } finally {
+      Reflect.deleteProperty(globalThis, "window");
+      Reflect.deleteProperty(globalThis, "AudioContext");
+    }
+  });
+
   it("bakeMixPcmCore matches toolkit snapshot vs direct toolkit", () => {
     const { mix, stems, overlay } = miniFixture();
     const toolkitA = createToolkitFromProductionOverlay(overlay);

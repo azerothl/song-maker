@@ -1,8 +1,9 @@
+import { confirmAction, showMessage } from "../lib/confirmAction";
 import { useEffect, useState } from "react";
 import { ProjectSyncPanel } from "../components/ProjectSyncPanel";
 import { BatchGenerationPanel } from "../components/BatchGenerationPanel";
 import { api } from "../lib/api";
-import { exportProjectAudio } from "../lib/exportMix";
+import { exportSavedProjectWav } from "../lib/exportMix";
 import { useAppStore } from "../store/appStore";
 import { ProfileKindBadge } from "../components/ProfileKindBadge";
 import { t } from "../ui/i18n";
@@ -59,7 +60,7 @@ export function LibraryScreen() {
   }
 
   async function onDelete(id: string, title: string) {
-    if (!window.confirm(t("library.deleteConfirm", { title }))) return;
+    if (!(await confirmAction(t("library.deleteConfirm", { title }), t("library.delete")))) return;
     try {
       await api.deleteProject(id);
       await refreshLibrary(query || undefined);
@@ -143,19 +144,7 @@ export function LibraryScreen() {
                       <button
                         type="button"
                         onClick={() =>
-                          void (async () => {
-                            try {
-                              const mix = await api.loadMix(p.id);
-                              if (mix?.vst3MasterInsert?.enabled) {
-                                const sources = await api.playbackSources(p.id);
-                                await exportProjectAudio(p.id, "wav", mix, sources);
-                              } else {
-                                await api.exportAudio(p.id, "wav");
-                              }
-                            } catch (e) {
-                              setError(String(e));
-                            }
-                          })()
+                          void exportSavedProjectWav(p.id).catch(error => setError(String(error)))
                         }
                       >
                         {t("library.export")}
@@ -163,7 +152,7 @@ export function LibraryScreen() {
                       <button
                         type="button"
                         onClick={() =>
-                          void api.revealProject(p.id).then((path) => window.alert(path))
+                          void api.revealProject(p.id).then((path) => showMessage(path))
                         }
                       >
                         {t("library.reveal")}

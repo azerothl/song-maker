@@ -1,3 +1,4 @@
+import { confirmAction } from "../lib/confirmAction";
 import {
   useCallback,
   useEffect,
@@ -260,7 +261,7 @@ export function SeparationRecommendDialog({
     const selectedLicense = separatorLicense(selected);
     // Avertissement avant lancement si le modèle (recommandé ou choisi) n’est pas vérifié (#166).
     if (selectedLicense != null && selectedLicense.status !== "verified") {
-      const ok = window.confirm(
+      const ok = await confirmAction(
         `${t("separate.recommend.unverifiedWarn")}\n\n${separatorLicenseNoticeText(selected)}`,
       );
       if (!ok) return;

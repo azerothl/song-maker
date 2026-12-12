@@ -5,8 +5,7 @@ import { chromium, type Browser } from "playwright";
 import type { ViteDevServer } from "vite";
 import { startCaptureViteServer, stopCaptureViteServer } from "./captureViteServer";
 
-const PORT = 5194;
-const BASE = `http://127.0.0.1:${PORT}/production-capture.html#confortable-12`;
+let BASE: string;
 let server: ViteDevServer;
 let browser: Browser;
 function contrastRatio(foreground: string, background: string): number {
@@ -23,7 +22,8 @@ function contrastRatio(foreground: string, background: string): number {
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 before(async () => {
-  server = await startCaptureViteServer(PORT);
+  server = await startCaptureViteServer(0);
+  BASE = `http://127.0.0.1:${server.config.server.port}/production-capture.html#confortable-12`;
   browser = await chromium.launch();
 });
 after(async () => {
@@ -406,7 +406,7 @@ describe("Production commune (#223, #230)", () => {
   it("keeps Studio lanes scrollable above the persistent player in a short window", async () => {
     const page = await browser.newPage({ viewport: { width: 802, height: 632 } });
     try {
-      await page.goto("http://127.0.0.1:5194/production-capture.html#studio-compact", {
+      await page.goto(new URL("#studio-compact", BASE).href, {
         waitUntil: "networkidle",
       });
       const scroller = page.getByTestId("clip-timeline-lanes");

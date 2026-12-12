@@ -1,3 +1,4 @@
+import { confirmAction } from "../lib/confirmAction";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
 import {
@@ -203,11 +204,11 @@ export function ScoreBranchPanel({
       }
     }
     if (
-      !window.confirm(
+      !(await confirmAction(
         t("score.mergeConfirm", {
           n: String(conflicts.length),
         }),
-      )
+      ))
     ) {
       return;
     }

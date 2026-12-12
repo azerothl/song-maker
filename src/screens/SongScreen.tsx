@@ -1,3 +1,4 @@
+import { confirmAction, showMessage } from "../lib/confirmAction";
 import { api } from "../lib/api";
 import { generationErrorMessage } from "../lib/generationError";
 import { presentGlobalError } from "../lib/errorPresentation";
@@ -586,7 +587,7 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
         playbackSources,
         { score: scoreDocument },
       );
-      window.alert(path);
+      await showMessage(path);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -941,7 +942,7 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
 
   async function openTakeInStudio(generationId: string) {
     if (!project || busy) return;
-    if (project.activeGenerationId !== generationId && !window.confirm(t("generations.useHint"))) return;
+    if (project.activeGenerationId !== generationId && !(await confirmAction(t("generations.useHint"), t("generations.use")))) return;
     setBusy(true);
     setError(null);
     try {

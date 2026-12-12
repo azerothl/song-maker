@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { PianoRoll } from "../components/PianoRoll";
 import { createEmptyScoreDocument, type ScoreDocument } from "../lib/score";
 import "../App.css";
+import "../components/studioMidiEditor.css";
 
 function buildFixture(): ScoreDocument {
   const doc = createEmptyScoreDocument({ id: "piano-a11y-246" });
@@ -22,10 +23,12 @@ function buildFixture(): ScoreDocument {
 
 function CaptureApp() {
   const [doc, setDoc] = useState(buildFixture);
+  const studio = location.search === "?studio";
   return (
     <main className="piano-a11y-capture" data-capture-root>
       <h1>Piano roll a11y (#246)</h1>
-      <PianoRoll document={doc} onChange={setDoc} />
+      <PianoRoll document={doc} onChange={setDoc}
+        arrangementVoiceIds={studio ? [doc.voices[0].id] : undefined} />
     </main>
   );
 }

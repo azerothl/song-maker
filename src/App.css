@@ -854,6 +854,95 @@ option {
   border-color: var(--accent-2);
 }
 
+.library .workspace-search[hidden] {
+  display: none;
+}
+
+.app-question p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.app-question,
+.project-name-dialog {
+  width: min(28rem, calc(100% - 2rem));
+  padding: 1.5rem;
+  color: var(--text);
+  background: var(--bg1);
+  border: 1px solid var(--line2);
+  border-radius: 14px;
+}
+
+.app-question::backdrop,
+.project-name-dialog::backdrop {
+  background: rgb(0 0 0 / 65%);
+}
+
+.project-name-dialog h2 {
+  margin: 0 0 1rem;
+}
+
+.project-name-dialog input[type="text"] {
+  display: block;
+  width: 100%;
+  margin-top: 0.4rem;
+  min-height: 44px;
+}
+
+.project-name-dialog [role="alert"] {
+  margin: 0.5rem 0;
+  color: var(--danger);
+}
+
+.project-name-dialog fieldset {
+  margin: 1.25rem 0 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+
+.project-name-dialog legend {
+  margin-bottom: 0.5rem;
+}
+
+.project-name-dialog fieldset label {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.project-name-dialog fieldset label + label {
+  margin-top: 0.5rem;
+}
+
+.project-name-dialog fieldset label:has(:checked) {
+  border-color: var(--accent-2);
+  background: var(--bg2);
+}
+
+.project-name-dialog input[type="radio"] {
+  margin: 0;
+  accent-color: var(--accent-2);
+}
+
+.project-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  margin-top: 1.25rem;
+}
+
+.project-dialog-actions .btn,
+.user-library-empty .btn.primary {
+  min-height: 44px;
+}
+
 .library-header-actions {
   display: flex;
   gap: 0.5rem;

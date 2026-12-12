@@ -37,6 +37,9 @@ Réglage : Paramètres → Système → Latence audio, ou panneau instrument sou
 
 Ouvrir la région MIDI ou le piano roll de la piste. La grille utilise toute la largeur du panneau lorsque les réglages de l’instrument sont repliés. Le bandeau permet de redimensionner ou d’agrandir l’éditeur, de lancer la lecture, d’isoler la piste et de boucler entre sa première et sa dernière note.
 
+- Choisir le pas dans **Grille**, puis activer **Crayon** avec le bouton ou la touche **B** quand la grille a le focus. Cliquer pour poser une note ou glisser pour en tracer plusieurs, dans les deux sens. Chaque note dure un pas. Les notes déjà présentes à la même hauteur sont préservées. **Échap** abandonne le trait en cours et quitte le crayon. **Ctrl+Z** annule le dernier trait en une fois.
+- Régler **Hauteur** pour agrandir les touches et les notes, ou choisir **Auto** pour adapter les lignes au panneau. **Ctrl+Maj+molette** ajuste le zoom vertical autour du pointeur. **Ctrl+molette** règle le zoom horizontal.
+- Choisir dans **Gamme** la tonalité initiale du projet ou une gamme majeure ou mineure naturelle. Les lignes bleues indiquent les notes de la gamme. La tonique est marquée en vert avec un losange sur la touche. Les notes hors gamme restent disponibles. Ce réglage visuel ne modifie ni la partition ni la tonalité enregistrée.
 - Tracer un rectangle sur la grille ou utiliser Maj-clic ou Maj-Entrée pour compléter la sélection. Les flèches déplacent ou transposent les notes sélectionnées. Alt-flèche horizontale règle leur durée.
 - Copier, coller et dupliquer depuis la barre d’édition ou avec Ctrl+C, Ctrl+V et Ctrl+D. Le champ de position accepte un nombre de ticks. Annuler et rétablir concernent les notes de la piste active.
 - Ouvrir **Vélocité** pour régler une note à la souris ou avec les flèches verticales. Le champ de vélocité s’applique à la sélection. La quantification propose une subdivision, une intensité, et le choix des débuts, des fins ou des deux.

@@ -16,9 +16,12 @@ import type {
 } from "../lib/types";
 import type { ProfilesState } from "../lib/profilesTypes";
 
+export type ProjectDestination = "studio" | "create";
+
 type AppStore = {
   screen: Screen;
-  setScreen: (s: Screen) => void;
+  projectDestination: ProjectDestination;
+  setScreen: (s: Screen, destination?: ProjectDestination) => void;
   settingsInitialPage: "home" | "model" | "lora" | "separation";
   settingsModelSection: "lego" | "ace_step" | null;
   openModelSettings: (section?: "lego" | "ace_step") => void;
@@ -54,8 +57,9 @@ type AppStore = {
   refreshHealth: () => Promise<void>;
   refreshSettings: () => Promise<void>;
   refreshJob: () => Promise<void>;
+  forgetProject: (id: string) => void;
   refreshLibrary: (q?: string) => Promise<void>;
-  openProject: (id: string, options?: { preserveForm?: boolean }) => Promise<void>;
+  openProject: (id: string, options?: { preserveForm?: boolean; destination?: ProjectDestination }) => Promise<void>;
   setForm: (patch: Partial<FormInput>) => void;
   setMix: (mix: MixDoc | null) => void;
   setPlayerMixPreview: (mix: MixDoc | null) => void;
@@ -83,6 +87,25 @@ const emptyForm = (): FormInput => ({
   continuationGenerationId: null,
 });
 
+function emptyProject() {
+  return {
+    project: null,
+    form: emptyForm(),
+    mix: null,
+    playerMixPreview: null,
+    generations: [],
+    scoreAbc: null,
+    scoreDocument: null,
+    scorePreviewDocument: null,
+    scoreOpen: false,
+    error: null,
+    audioPath: null,
+    playbackSources: null,
+    playback: null,
+    playerSelection: null,
+  };
+}
+
 function normalizeDurationSec(raw: number | null | undefined): number {
   const fallback = 180;
   if (raw == null || !Number.isFinite(raw)) return fallback;
@@ -98,7 +121,9 @@ function asScoreDocument(raw: unknown): ScoreDocument | null {
 
 export const useAppStore = create<AppStore>((set, get) => ({
   screen: "splash",
-  setScreen: (screen) => set({ screen, settingsInitialPage: "home", settingsModelSection: null }),
+  projectDestination: "studio",
+  setScreen: (screen, projectDestination = "studio") =>
+    set({ screen, projectDestination, settingsInitialPage: "home", settingsModelSection: null }),
   settingsInitialPage: "home",
   settingsModelSection: null,
   openModelSettings: (section) => set({ screen: "settings", settingsInitialPage: "model", settingsModelSection: section ?? null }),
@@ -108,20 +133,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   settings: null,
   job: null,
   projects: [],
-  project: null,
-  form: emptyForm(),
-  mix: null,
-  playerMixPreview: null,
-  generations: [],
-  scoreAbc: null,
-  scoreDocument: null,
-  scorePreviewDocument: null,
-  scoreOpen: false,
-  error: null,
-  audioPath: null,
-  playbackSources: null,
-  playback: null,
-  playerSelection: null,
+  ...emptyProject(),
   profileOperationBusy: false,
   setProfileOperationBusy: (profileOperationBusy) =>
     set({ profileOperationBusy }),
@@ -129,7 +141,12 @@ export const useAppStore = create<AppStore>((set, get) => ({
   refreshProfiles: async () => {
     try {
       const profilesState = await api.getProfilesState();
-      set({ profilesState });
+      const previous = get().profilesState?.activeProfileId;
+      if (previous && previous !== profilesState.activeProfileId) {
+        set({ profilesState, ...emptyProject(), projects: [] });
+      } else {
+        set({ profilesState });
+      }
     } catch (e) {
       set({ error: String(e) });
     }
@@ -151,6 +168,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
     const job = await api.getJobStatus();
     set({ job });
   },
+  forgetProject: (id) => {
+    const { project, playerSelection } = get();
+    if (project?.id === id) set(emptyProject());
+    else if (playerSelection?.projectId === id) set({ playerSelection: null });
+  },
   refreshLibrary: async (q) => {
     const projects = await api.listProjects(q);
     set({ projects });
@@ -158,7 +180,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
   openProject: async (id, options) => {
     const currentScreen = get().screen;
     const currentProjectId = get().project?.id;
-    const destinationScreen = currentScreen === "create" ? "create" : "studio";
+    const destinationScreen = options?.destination ??
+      (currentScreen === "create" ? "create" : "studio");
     const project = await api.openProject(id);
     const mix = await api.loadMix(id);
     const generations = await api.listGenerations(id);

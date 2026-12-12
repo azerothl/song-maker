@@ -6,7 +6,7 @@ import { ProfileRenameDialog } from "../components/ProfileRenameDialog";
 import { api } from "../lib/api";
 import { resolveCommercialCreationState } from "../lib/profileCommercialCreation";
 import type { ProfileKind, ProfileSummary } from "../lib/profilesTypes";
-import { setupComplete } from "../lib/firstLaunch";
+import { setupComplete, profileHome } from "../lib/firstLaunch";
 import { formatProfileContractCount } from "../lib/profileContractCount";
 import { formatProfileProjectCount } from "../lib/profileProjectCount";
 import { formatProfileRenameInvokeError } from "../lib/profileRenameErrors";
@@ -52,6 +52,7 @@ export function ProfileOnboardingScreen() {
   );
   const maxProfiles = profilesState?.maxProfiles ?? 6;
   const profiles = profilesState?.profiles ?? [];
+  const firstProfile = profiles.length === 0;
   const canCreateMore = profiles.length < maxProfiles;
   const switchBlock = profileSwitchBlockReason(job, profileOperationBusy);
   const switchBlockMessage =
@@ -74,7 +75,7 @@ export function ProfileOnboardingScreen() {
       await api.activateProfile(id);
       await refreshProfiles();
       await refreshSettings();
-      setScreen(setupComplete(health) ? "library" : "splash");
+      setScreen(setupComplete(health) ? profileHome(useAppStore.getState().profilesState) : "splash");
     } catch (e) {
       setError(String(e));
     } finally {
@@ -105,7 +106,7 @@ export function ProfileOnboardingScreen() {
       await api.activateProfile(created.id);
       await refreshProfiles();
       await refreshSettings();
-      setScreen(setupComplete(health) ? "library" : "splash");
+      setScreen(setupComplete(health) ? profileHome(useAppStore.getState().profilesState) : "splash");
     } catch (e) {
       setError(formatProfileRenameInvokeError(e));
     } finally {
@@ -139,11 +140,11 @@ export function ProfileOnboardingScreen() {
     (type === "commercial" && !commercialState.activatable);
 
   return (
-    <div className="profile-onboarding" data-testid="profile-onboarding-screen">
+    <div className={`profile-onboarding${firstProfile ? " first-profile" : ""}`} data-testid="profile-onboarding-screen">
       <header className="profile-onboarding-header">
-        <p className="profile-kicker">PROFILS</p>
-        <h1>{t("profiles.onboarding.title")}</h1>
-        <p className="profile-onboarding-sub">{t("profiles.onboarding.subtitle")}</p>
+        <p className="profile-kicker">{firstProfile ? "Song Maker" : t("profiles.onboarding.yours")}</p>
+        <h1 id="profile-page-title">{t(firstProfile ? "profiles.onboarding.firstTitle" : "profiles.onboarding.title")}</h1>
+        <p className="profile-onboarding-sub">{t(firstProfile ? "profiles.onboarding.firstSubtitle" : "profiles.onboarding.subtitle")}</p>
         {switchBlockMessage ? (
           <div
             className="profile-switch-block-alert"
@@ -155,7 +156,7 @@ export function ProfileOnboardingScreen() {
         ) : null}
       </header>
       <div className="profile-onboarding-grid">
-        <section className="profile-onboarding-list" aria-labelledby="profile-list-title">
+        <section hidden={firstProfile} className="profile-onboarding-list" aria-labelledby="profile-list-title">
           <h2 id="profile-list-title" className="profile-section-kicker">
             {t("profiles.onboarding.yours")} ({profiles.length} {t("profiles.onboarding.ofMax")}{" "}
             {maxProfiles})
@@ -209,11 +210,15 @@ export function ProfileOnboardingScreen() {
             ))}
           </ul>
         </section>
-        <section
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!createDisabled) createProfile();
+          }}
           className={`profile-onboarding-create${!canCreateMore ? " is-limit" : ""}`}
-          aria-labelledby="profile-create-title"
+          aria-labelledby={firstProfile ? "profile-page-title" : "profile-create-title"}
         >
-          <h2 id="profile-create-title" className="profile-section-kicker">
+          <h2 hidden={firstProfile} id="profile-create-title" className="profile-section-kicker">
             {t("profiles.onboarding.new")} ({profiles.length} {t("profiles.onboarding.ofMax")}{" "}
             {maxProfiles})
           </h2>
@@ -229,32 +234,33 @@ export function ProfileOnboardingScreen() {
           <label className="profile-field">
             <span>{t("profiles.onboarding.name")}</span>
             <input
-                ref={profileNameInputRef}
+              ref={profileNameInputRef}
+              autoFocus={firstProfile}
               className="profile-focusable"
               type="text"
               value={name}
               maxLength={PROFILE_NAME_MAX_LENGTH}
-                aria-invalid={nameError || undefined}
-                aria-describedby={nameError ? "profile-create-name-error" : undefined}
+              aria-invalid={nameError || undefined}
+              aria-describedby={nameError ? "profile-create-name-error" : undefined}
               disabled={!canCreateMore}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  if (e.target.value.trim()) setNameError(false);
-                }}
+              onChange={(e) => {
+                setName(e.target.value);
+                if (e.target.value.trim()) setNameError(false);
+              }}
               placeholder={t("profiles.onboarding.name.placeholder")}
               data-testid="profile-create-name"
             />
           </label>
-            {nameError ? (
-              <p
-                id="profile-create-name-error"
-                className="profile-field-error"
-                role="alert"
-                data-testid="profile-create-name-error"
-              >
-                {t("profiles.onboarding.nameRequired")}
-              </p>
-            ) : null}
+          {nameError && (
+            <p
+              id="profile-create-name-error"
+              className="profile-field-error"
+              role="alert"
+              data-testid="profile-create-name-error"
+            >
+              {t("profiles.onboarding.nameRequired")}
+            </p>
+          )}
           <fieldset className="profile-type-radios">
             <legend className="profile-section-kicker">
               {t("profiles.onboarding.typeLabel")}
@@ -285,11 +291,10 @@ export function ProfileOnboardingScreen() {
           </fieldset>
           <div className="profile-create-actions">
             <button
-              type="button"
+              type="submit"
               className="btn primary profile-focusable"
               disabled={createDisabled}
               data-testid="profile-create-submit"
-              onClick={() => createProfile()}
             >
               {t("profiles.onboarding.create")}
             </button>
@@ -299,7 +304,7 @@ export function ProfileOnboardingScreen() {
               </p>
             ) : null}
           </div>
-        </section>
+        </form>
       </div>
       {commercialCreateConfirm ? (
         <ProfileCommercialCreateConfirmDialog
