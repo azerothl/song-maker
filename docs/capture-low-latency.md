@@ -29,6 +29,18 @@ Issues [#93](https://github.com/azerothl/song-maker/issues/93) (v1 WebView), [#3
 - Pour [#330](https://github.com/azerothl/song-maker/issues/330), relever le délai aller-retour avec un outil de mesure qui émet et enregistre des impulsions sur cette boucle et calcule leur décalage en échantillons. Indiquer l’outil et le mode de capture employés. L’estimation affichée par Song Maker et une mesure faite avec un autre mode ne prouvent pas la latence de sa capture en mode exclusif.
 - Pour [#342](https://github.com/azerothl/song-maker/issues/342), placer dans le Studio une source avec plusieurs impulsions à des positions connues, dont certaines à l’intérieur d’une fenêtre de punch. Faire au moins deux prises sur la même fenêtre. Sauvegarder et rouvrir le projet, puis vérifier le point de départ du clip, la durée et le basculement entre les prises. Comparer la position des impulsions entre la source et chaque prise. L’écart constaté inclut les délais du matériel et du transport ; le rapport de mesure doit le distinguer du point de départ du clip.
 
+### Comparer les deux WAV hors ligne
+
+Depuis le dépôt, avec Python 3 (3.12+ pour les WAV PCM extensibles) :
+
+```sh
+python scripts/analyze-capture-impulses.py reference.wav prise.wav --reference-channel 1 --capture-channel 2
+```
+
+Utiliser le même taux d’échantillonnage et du PCM 16 bits. Préparer 3 à 100 impulsions courtes, isolées, non écrêtées, espacées d’au moins 50 ms et **non périodiques** (par exemple à 100, 210, 410 et 630 ms). Exporter une référence ne contenant que les impulsions présentes dans la fenêtre de la prise, sans déplacer leur origine sur la ligne de temps. Les deux canaux sont numérotés à partir de 1. Ajuster `--capture-threshold` ou `--reference-threshold` si nécessaire : les valeurs sont des fractions de la pleine échelle. Éviter les signaux continus et l’écho.
+
+Le script donne les positions par paire, l’écart médian et sa dispersion, en échantillons, sans sélectionner automatiquement un résultat si des impulsions manquent ou si les écarts divergent. Sans origine fournie, c’est un décalage entre fichiers. Pour le punch, ajouter `--capture-start-frame N` (début **du clip** en échantillons sur l’axe de la référence) pour comparer son placement à la source. Cela ne transforme ni le déplacement du clip ni l’écart en une mesure matérielle : noter séparément le démarrage, le mode de capture et le montage de la boucle filaire. Un montage acoustique ou des fichiers synthétiques ne qualifient pas l’interface.
+
 ## Hors périmètre
 
 Monitoring DSP externe, pilote ASIO.

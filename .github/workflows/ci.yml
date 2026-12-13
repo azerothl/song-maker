@@ -113,6 +113,9 @@ jobs:
       - name: Test Lego Python contracts
         run: python3 scripts/test_ace_step_lego_readiness.py
 
+      - name: Test WAV impulse comparisons
+        run: python3 scripts/test_capture_impulses.py
+
       - name: Test
         run: pnpm rust:test
 
