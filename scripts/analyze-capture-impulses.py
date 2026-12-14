@@ -57,7 +57,8 @@ def compare(args):
     if len(reference) != len(capture) or not 3 <= len(reference) <= 100:
         raise ValueError("use 3 to 100 matching impulses; extra or missing peaks make pairing ambiguous")
     gaps = [b - a for a, b in zip(reference, reference[1:])]
-    spread_limit = max(1, round(sr * args.max_spread_ms / 1000))
+    # Compare against the actual limit: even one frame is too much at zero tolerance.
+    spread_limit = sr * args.max_spread_ms / 1000
     if min(gaps) < sr * 0.05 or max(gaps) - min(gaps) <= 2 * spread_limit:
         raise ValueError("space impulses at least 50 ms apart and use a non-periodic pattern")
     origin = args.capture_start_frame if args.capture_start_frame is not None else 0

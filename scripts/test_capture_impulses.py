@@ -75,6 +75,21 @@ class CaptureImpulsesTest(unittest.TestCase):
         fixture(self.cap, periodic)
         self.assert_rejected("non-periodic")
 
+    def test_respects_zero_and_fractional_frame_spread_limits(self):
+        fixture(self.cap, PULSES)
+        exact = self.cli("--max-spread-ms", "0")
+        self.assertEqual(exact.returncode, 0, exact.stderr)
+        self.assertEqual(json.loads(exact.stdout)["spread_frames"], 0)
+
+        # One frame is about 0.02083 ms at 48 kHz. Rounding up must not qualify it.
+        fixture(self.cap, [*PULSES[:-1], PULSES[-1] + 1])
+        for tolerance in ("0", "0.015"):
+            with self.subTest(tolerance=tolerance):
+                self.assert_rejected("offsets disagree", "--max-spread-ms", tolerance)
+        allowed = self.cli("--max-spread-ms", "0.021")
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+        self.assertEqual(json.loads(allowed.stdout)["spread_frames"], 1)
+
     def test_refuses_incompatible_or_clipped_wavs(self):
         fixture(self.cap, PULSES, rate=44100)
         self.assert_rejected("sample rates differ")
