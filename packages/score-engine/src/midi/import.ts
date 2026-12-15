@@ -58,7 +58,10 @@ type ParsedMidi = {
   }[];
 };
 
+const GM_PERCUSSION_CHANNEL = 9; // MIDI channel 10, zero-based.
+
 type ParsedTrack = {
+  isConductor: boolean;
   name: string | null;
   channel: number | null;
   controllers: Omit<NonNullable<ScoreVoice["midiControllers"]>[number], "id">[];
@@ -114,31 +117,40 @@ export function importMidiToScoreDocument(
     });
   }
 
-  let melodyIndex = options.melodyTrackIndex;
+  // Keep the original SMF index for IDs, diagnostics and explicit overrides.
+  // The format-1 conductor's global events are already in the document maps.
+  const musicalTracks = parsed.tracks
+    .map((track, index) => ({ track, index }))
+    .filter(({ track }) => !track.isConductor);
+
+  let melodyIndex = musicalTracks.find(({ index, track }) =>
+    index === options.melodyTrackIndex && track.notes.length > 0
+  )?.index;
   if (melodyIndex === undefined) {
-    const candidates = parsed.tracks
-      .map((t, i) => ({ i, n: t.notes.length }))
+    const candidates = musicalTracks
+      .map(({ track, index }) => ({
+        index,
+        n: track.notes.filter((note) => note.channel !== GM_PERCUSSION_CHANNEL).length,
+      }))
       .filter((x) => x.n > 0)
       .sort((a, b) => b.n - a.n);
-    if (candidates.length === 0) {
-      melodyIndex = 0;
-    } else if (candidates.length > 1 && candidates[0]!.n === candidates[1]!.n) {
+    if (candidates.length > 1 && candidates[0]!.n === candidates[1]!.n) {
       issues.push({
         code: "midi_ambiguous_melody",
         severity: "warning",
         message:
           "détection de mélodie principale incertaine — préciser melodyTrackIndex",
       });
-      melodyIndex = candidates[0]!.i;
+      melodyIndex = candidates[0]!.index;
     } else {
-      melodyIndex = candidates[0]!.i;
+      melodyIndex = candidates[0]?.index;
     }
   }
 
   const suggestedQuantizeTicks = 120;
   let needsQuantizeHint = false;
 
-  const voices: ScoreVoice[] = parsed.tracks.map((track, index) => {
+  const voices: ScoreVoice[] = musicalTracks.map(({ track, index }) => {
     const notes = track.notes.map((n, ni) => {
       let start = toInternal(n.startTick);
       let dur = toInternal(n.durationTick);
@@ -163,14 +175,18 @@ export function importMidiToScoreDocument(
       };
     });
 
-    for (let i = 0; i < notes.length; i++) {
-      for (let j = i + 1; j < notes.length; j++) {
-        const a = notes[i]!;
-        const b = notes[j]!;
-        if (
-          a.startTick < b.startTick + b.durationTick &&
-          b.startTick < a.startTick + a.durationTick
-        ) {
+    // Simultaneous percussion hits are normal. Check pitched notes only,
+    // with an early exit once the remaining notes are outside the interval.
+    const pitchedNotes = notes
+      .filter((note) => note.channel !== GM_PERCUSSION_CHANNEL)
+      .sort((a, b) => a.startTick - b.startTick);
+    for (let i = 0; i < pitchedNotes.length; i++) {
+      const a = pitchedNotes[i]!;
+      const end = a.startTick + a.durationTick;
+      for (let j = i + 1; j < pitchedNotes.length; j++) {
+        const b = pitchedNotes[j]!;
+        if (b.startTick >= end) break;
+        if (a.startTick < b.startTick + b.durationTick) {
           issues.push({
             code: "midi_overlapping_notes",
             severity: "warning",
@@ -325,6 +341,8 @@ function parseSmf(bytes: Uint8Array): ParsedMidi {
     let runningStatus = 0;
     let trackName: string | null = null;
     let lastChannel: number | null = null;
+    let hasGlobalMetadata = false;
+    let hasMidiEvents = false;
 
     while (i < trackEnd) {
       const { value: delta, size } = readVarLen(bytes, i);
@@ -350,17 +368,20 @@ function parseSmf(bytes: Uint8Array): ParsedMidi {
         i += len;
         if (metaType === 0x51 && len === 3) {
           const uspq = (data[0]! << 16) | (data[1]! << 8) | data[2]!;
+          hasGlobalMetadata = true;
           tempos.push({
             tick,
             quarterBpm: Math.round(60_000_000 / uspq),
           });
         } else if (metaType === 0x58 && len >= 2) {
+          hasGlobalMetadata = true;
           timeSignatures.push({
             tick,
             numerator: data[0]!,
             denominator: 2 ** data[1]!,
           });
         } else if (metaType === 0x59 && len >= 2) {
+          hasGlobalMetadata = true;
           const sf = data[0]! > 127 ? data[0]! - 256 : data[0]!;
           const mi = data[1]!;
           keySignatures.push({
@@ -374,6 +395,7 @@ function parseSmf(bytes: Uint8Array): ParsedMidi {
         continue;
       }
 
+      hasMidiEvents = true;
       if (eventType === 0x90 || eventType === 0x80) {
         const pitch = bytes[i++]!;
         const velocity = bytes[i++]!;
@@ -420,6 +442,7 @@ function parseSmf(bytes: Uint8Array): ParsedMidi {
     }
 
     tracks.push({
+      isConductor: format === 1 && t === 0 && hasGlobalMetadata && !hasMidiEvents,
       name: trackName,
       channel: lastChannel,
       notes,
@@ -427,7 +450,6 @@ function parseSmf(bytes: Uint8Array): ParsedMidi {
     });
   }
 
-  void format;
   return {
     ppq: division,
     tracks,
