@@ -566,19 +566,13 @@ export function suggestedPackReasonCopy(gpu: SetupGpuInfo): string {
       return t("firstLaunch.gpu.reason.metal");
     case "nvidiaCuda": {
       const vramMib = gpu.vramMib;
-      if (vramMib != null && vramMib >= VRAM_Q8_THRESHOLD_MIB) {
-        return t("firstLaunch.gpu.reason.q8", {
-          vram: String(Math.floor(vramMib / 1024)),
-          threshold,
-        });
-      }
-      if (vramMib != null && vramMib > 0) {
-        return t("firstLaunch.gpu.reason.q4Below", {
-          vram: String(Math.floor(vramMib / 1024)),
-          threshold,
-        });
-      }
-      return t("firstLaunch.gpu.reason.nvidiaNoVram");
+      if (vramMib == null || vramMib <= 0) return t("firstLaunch.gpu.reason.nvidiaNoVram");
+      return t(
+        vramMib >= VRAM_Q8_THRESHOLD_MIB
+          ? "firstLaunch.gpu.reason.q8"
+          : "firstLaunch.gpu.reason.q4Below",
+        { threshold },
+      );
     }
     case "none":
       return t("firstLaunch.gpu.reason.none");

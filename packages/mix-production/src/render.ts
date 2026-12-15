@@ -1,6 +1,9 @@
 import { dbToLinear } from "./dsp.js";
 import {
+  busPanTarget,
+  busVolumeTarget,
   effectParamTarget,
+  sendGainTarget,
   parseAutomationTarget,
 } from "./automationTargets.js";
 import {
@@ -74,8 +77,11 @@ function panGains(pan: number): [number, number] {
   return [Math.cos(angle), Math.sin(angle)];
 }
 
-function toInterleaved(left: Float32Array, right: Float32Array): Float32Array {
-  const n = Math.max(left.length, right.length);
+function toInterleaved(
+  left: Float32Array,
+  right: Float32Array,
+  n = Math.max(left.length, right.length),
+): Float32Array {
   const out = new Float32Array(n * 2);
   for (let i = 0; i < n; i++) {
     out[i * 2] = left[i] ?? 0;
@@ -104,40 +110,49 @@ function padInterleaved(pcm: Float32Array, frameCount: number): Float32Array {
   return out;
 }
 
-function sampleLane(
-  automation: MixAutomationEngine | undefined,
-  mixId: string,
-  trackId: string,
-  target: string,
-  timeMs: number,
-  fallback: number,
-): number {
-  if (!automation) return fallback;
-  const has = automation
-    .listLanes(mixId)
-    .some((l) => l.trackId === trackId && l.target === target);
-  if (!has) return fallback;
-  return automation.sampleAt(mixId, trackId, target, timeMs);
+type Sampler = (timeMs: number) => number;
+type TrackAutomation = Map<string, Sampler>;
+
+/** Resolve lane presence once per bake; respect the supplied engine's sampler. */
+function bindAutomation(automation: MixAutomationEngine | undefined, mixId: string) {
+  const tracks = new Map<string, TrackAutomation>();
+  if (!automation) return tracks;
+  for (const { trackId, target } of automation.listLanes(mixId)) {
+    const lanes = tracks.get(trackId) ?? new Map<string, Sampler>();
+    lanes.set(target, (timeMs) => automation.sampleAt(mixId, trackId, target, timeMs));
+    tracks.set(trackId, lanes);
+  }
+  return tracks;
+}
+
+function gainSampler(lane: Sampler | undefined, gainDb: number): Sampler {
+  if (lane) return (timeMs) => dbToLinear(lane(timeMs));
+  const gain = dbToLinear(gainDb);
+  return () => gain;
+}
+
+function panSampler(
+  lane: Sampler | undefined,
+  pan: number,
+): (timeMs: number) => [number, number] {
+  if (lane) return (timeMs) => panGains(lane(timeMs));
+  const gains = panGains(pan);
+  return () => gains;
 }
 
 function patchSlotsForTime(
   slots: TrackEffectSlot[],
-  automation: MixAutomationEngine | undefined,
-  mixId: string,
-  trackId: string,
+  lanes: TrackAutomation,
   timeMs: number,
 ): TrackEffectSlot[] {
-  if (!automation) return slots;
   return slots.map((slot) => {
     const params = { ...slot.params };
     let changed = false;
     for (const key of Object.keys(slot.params)) {
       const target = effectParamTarget(slot.id, key);
-      const has = automation
-        .listLanes(mixId)
-        .some((l) => l.trackId === trackId && l.target === target);
-      if (!has) continue;
-      params[key] = automation.sampleAt(mixId, trackId, target, timeMs);
+      const sample = lanes.get(target);
+      if (!sample) continue;
+      params[key] = sample(timeMs);
       changed = true;
     }
     return changed ? { ...slot, params } : slot;
@@ -150,18 +165,14 @@ function processTrackEffects(
   interleaved: Float32Array,
   sampleRate: number,
   fxContext: { tempoBpm: number | null },
-  automation: MixAutomationEngine | undefined,
-  mixId: string,
+  lanes: TrackAutomation | undefined,
 ): Float32Array {
   const slots = effects.list(trackId);
   if (slots.length === 0) return interleaved;
 
-  const hasFxAuto = (automation?.listLanes(mixId) ?? []).some((l) => {
-    if (l.trackId !== trackId) return false;
-    return parseAutomationTarget(l.target).kind === "effectParam";
-  });
-
-  if (!hasFxAuto) {
+  if (!lanes || ![...lanes.keys()].some(
+    (target) => parseAutomationTarget(target).kind === "effectParam",
+  )) {
     return effects.process(trackId, interleaved, sampleRate, fxContext);
   }
 
@@ -170,7 +181,7 @@ function processTrackEffects(
   for (let start = 0; start < frames; start += FX_AUTO_BLOCK) {
     const end = Math.min(frames, start + FX_AUTO_BLOCK);
     const midMs = (((start + end) / 2) / sampleRate) * 1000;
-    const patched = patchSlotsForTime(slots, automation, mixId, trackId, midMs);
+    const patched = patchSlotsForTime(slots, lanes, midMs);
     const slice = interleaved.subarray(start * 2, end * 2);
     const chunk = new Float32Array(slice.length);
     chunk.set(slice);
@@ -204,8 +215,7 @@ function applyBusToDestination(
   buf: { left: Float32Array; right: Float32Array },
   maxLen: number,
   sr: number,
-  mixId: string,
-  automation: MixAutomationEngine | undefined,
+  lanes: TrackAutomation | undefined,
   master: number,
   outL: Float32Array,
   outR: Float32Array,
@@ -220,30 +230,18 @@ function applyBusToDestination(
     return;
   }
 
+  const gainAt = gainSampler(lanes?.get(busVolumeTarget(bus.id)), bus.gainDb);
+  const panAt = panSampler(lanes?.get(busPanTarget(bus.id)), bus.pan);
+  const parent = bus.kind === "group" && bus.parentGroupId
+    ? busBuffers.get(bus.parentGroupId)
+    : undefined;
   for (let i = 0; i < maxLen; i++) {
     const timeMs = (i / sr) * 1000;
-    const gainDb = sampleLane(
-      automation,
-      mixId,
-      bus.id,
-      `bus:${bus.id}:volume`,
-      timeMs,
-      bus.gainDb,
-    );
-    const pan = sampleLane(
-      automation,
-      mixId,
-      bus.id,
-      `bus:${bus.id}:pan`,
-      timeMs,
-      bus.pan,
-    );
-    const g = dbToLinear(gainDb);
-    const [panL, panR] = panGains(pan);
+    const g = gainAt(timeMs);
+    const [panL, panR] = panAt(timeMs);
     const fl = g * panL * buf.left[i]!;
     const fr = g * panR * buf.right[i]!;
-    if (bus.kind === "group" && bus.parentGroupId && busBuffers.has(bus.parentGroupId)) {
-      const parent = busBuffers.get(bus.parentGroupId)!;
+    if (parent) {
       parent.left[i]! += fl;
       parent.right[i]! += fr;
     } else {
@@ -279,8 +277,8 @@ export function renderMixOffline(input: MixRenderInput): MixRenderResult {
     maxLen = Math.max(maxLen, t.left.length, t.right.length);
   }
 
-  const hasAutomation =
-    (input.automation?.listLanes(input.mixId).length ?? 0) > 0;
+  const automation = bindAutomation(input.automation, input.mixId);
+  const hasAutomation = automation.size > 0;
   const hasEffects = input.tracks.some(
     (t) => (input.effects?.list(t.trackId).length ?? 0) > 0,
   ) || buses.some((b) => (input.effects?.list(b.id).length ?? 0) > 0);
@@ -297,11 +295,8 @@ export function renderMixOffline(input: MixRenderInput): MixRenderResult {
   const fxContext = { tempoBpm: input.tempoBpm ?? null };
 
   for (const track of input.tracks) {
-    const left = new Float32Array(maxLen);
-    const right = new Float32Array(maxLen);
-    left.set(track.left.subarray(0, Math.min(track.left.length, maxLen)));
-    right.set(track.right.subarray(0, Math.min(track.right.length, maxLen)));
-    let interleaved = toInterleaved(left, right);
+    // Interleaving already zero-pads short channels; avoid two planar copies.
+    let interleaved = toInterleaved(track.left, track.right, maxLen);
     if (input.effects) {
       interleaved = processTrackEffects(
         input.effects,
@@ -309,8 +304,7 @@ export function renderMixOffline(input: MixRenderInput): MixRenderResult {
         interleaved,
         sr,
         fxContext,
-        input.automation,
-        input.mixId,
+        automation.get(track.trackId),
       );
     }
     processed.set(track.trackId, interleaved);
@@ -368,72 +362,44 @@ export function renderMixOffline(input: MixRenderInput): MixRenderResult {
     if (!pcm) continue;
     const clipLin = dbToLinear(track.clipGainDb ?? 0);
     const groupId = trackGroupIds[track.trackId] ?? null;
-    const trackSends = sendsByTrack.get(track.trackId) ?? [];
+    const group = groupId ? busBuffers.get(groupId) : undefined;
+    const lanes = automation.get(track.trackId);
+    const gainAt = gainSampler(lanes?.get("volume"), track.gainDb);
+    const panAt = panSampler(lanes?.get("pan"), track.pan);
+    const trackSends = (sendsByTrack.get(track.trackId) ?? []).flatMap((send) => {
+      const buf = busBuffers.get(send.toBusId);
+      if (!buf) return [];
+      const sendGain = gainSampler(lanes?.get(sendGainTarget(send.id)), send.gainDb);
+      return [{ buf, sendGain, preFader: send.preFader }];
+    });
 
     for (let i = 0; i < maxLen; i++) {
       const timeMs = (i / sr) * 1000;
       const l = pcm[i * 2] ?? 0;
       const r = pcm[i * 2 + 1] ?? 0;
 
-      for (const send of trackSends) {
-        if (!send.preFader) continue;
-        const buf = busBuffers.get(send.toBusId);
-        if (!buf) continue;
-        const sendDb = sampleLane(
-          input.automation,
-          input.mixId,
-          track.trackId,
-          `send:${send.id}:gain`,
-          timeMs,
-          send.gainDb,
-        );
-        const g = dbToLinear(sendDb);
+      for (const { buf, sendGain, preFader } of trackSends) {
+        if (!preFader) continue;
+        const g = sendGain(timeMs);
         buf.left[i]! += g * l;
         buf.right[i]! += g * r;
       }
 
-      const gainDb = sampleLane(
-        input.automation,
-        input.mixId,
-        track.trackId,
-        "volume",
-        timeMs,
-        track.gainDb,
-      );
-      const gainLin = dbToLinear(gainDb) * clipLin;
-      const pan = sampleLane(
-        input.automation,
-        input.mixId,
-        track.trackId,
-        "pan",
-        timeMs,
-        track.pan,
-      );
-      const [panL, panR] = panGains(pan);
+      const gainLin = gainAt(timeMs) * clipLin;
+      const [panL, panR] = panAt(timeMs);
       const fl = gainLin * panL * l;
       const fr = gainLin * panR * r;
 
-      for (const send of trackSends) {
-        if (send.preFader) continue;
-        const buf = busBuffers.get(send.toBusId);
-        if (!buf) continue;
-        const sendDb = sampleLane(
-          input.automation,
-          input.mixId,
-          track.trackId,
-          `send:${send.id}:gain`,
-          timeMs,
-          send.gainDb,
-        );
-        const g = dbToLinear(sendDb);
+      for (const { buf, sendGain, preFader } of trackSends) {
+        if (preFader) continue;
+        const g = sendGain(timeMs);
         buf.left[i]! += g * fl;
         buf.right[i]! += g * fr;
       }
 
-      if (groupId && busBuffers.has(groupId)) {
-        const buf = busBuffers.get(groupId)!;
-        buf.left[i]! += fl;
-        buf.right[i]! += fr;
+      if (group) {
+        group.left[i]! += fl;
+        group.right[i]! += fr;
       } else {
         outL[i]! += master * fl;
         outR[i]! += master * fr;
@@ -454,8 +420,7 @@ export function renderMixOffline(input: MixRenderInput): MixRenderResult {
         interleaved,
         sr,
         fxContext,
-        input.automation,
-        input.mixId,
+        automation.get(bus.id),
       );
       interleaved = padInterleaved(interleaved, maxLen);
       const planar = fromInterleaved(interleaved, maxLen);
@@ -468,8 +433,7 @@ export function renderMixOffline(input: MixRenderInput): MixRenderResult {
       buf,
       maxLen,
       sr,
-      input.mixId,
-      input.automation,
+      automation.get(bus.id),
       master,
       outL,
       outR,
@@ -491,8 +455,7 @@ export function renderMixOffline(input: MixRenderInput): MixRenderResult {
         interleaved,
         sr,
         fxContext,
-        input.automation,
-        input.mixId,
+        automation.get(bus.id),
       );
       interleaved = padInterleaved(interleaved, maxLen);
       const planar = fromInterleaved(interleaved, maxLen);
@@ -505,8 +468,7 @@ export function renderMixOffline(input: MixRenderInput): MixRenderResult {
       buf,
       maxLen,
       sr,
-      input.mixId,
-      input.automation,
+      automation.get(bus.id),
       master,
       outL,
       outR,

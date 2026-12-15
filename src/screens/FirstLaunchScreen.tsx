@@ -465,13 +465,20 @@ export function FirstLaunchScreen() {
   return (
     <section className="first-launch" aria-labelledby="fl-title">
       {view === "gpu" && gpu && (
-        <div className="fl-card">
+        <div className="fl-card fl-card-setup">
           <header className="fl-head">
             <div>
-              <p className="fl-eyebrow">{t("firstLaunch.eyebrow")}</p>
               <h1 id="fl-title">{t("firstLaunch.gpu.title")}</h1>
-              <p className="fl-lead">{t("firstLaunch.gpu.lead")}</p>
+              <p className="fl-lead" id="fl-setup-options">{t("firstLaunch.gpu.lead")}</p>
             </div>
+            <button
+              type="button"
+              className="fl-btn fl-btn-sec"
+              aria-describedby="fl-setup-options"
+              onClick={continuerSansGeneration}
+            >
+              {t("firstLaunch.gpu.openOffline")}
+            </button>
           </header>
 
           <div
@@ -564,9 +571,9 @@ export function FirstLaunchScreen() {
                           : t("firstLaunch.gpu.pack.q8.title")}{" "}
                         {recommended ? (
                           <span className="fl-chip">{t("firstLaunch.gpu.chipRecommended")}</span>
-                        ) : (
+                        ) : option === "q8" ? (
                           <span className="fl-chip neutral">{t("firstLaunch.gpu.chipDemanding")}</span>
-                        )}
+                        ) : null}
                       </b>
                       <span className="fl-size">
                         {formatBytesFr(packModelBytes(option))}

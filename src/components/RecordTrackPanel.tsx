@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { api } from "../lib/api";
+import { ErrorNotice } from "./ErrorNotice";
 import { runNativeCaptureControl } from "../lib/nativeCaptureControl";
 import {
   formatLatencyReading,
@@ -153,8 +154,21 @@ export function RecordTrackPanel({
   const [pendingTakes, setPendingTakes] = useState<PendingTake[]>([]);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [nativeControlBusy, setNativeControlBusy] = useState(false);
+  const panelRef = useRef<HTMLElement>(null);
+  function reportCaptureError(message: string) {
+    // Use one alert. A global banner would duplicate the panel's live region.
+    if (panelRef.current) setStatusMsg(message);
+    else onError(message);
+  }
   const playbackRef = useRef(playback);
   playbackRef.current = playback;
+
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!panel || !open || (phase !== "review" && !statusMsg)) return;
+    // Keep a finished take or a permission error above the pinned controls.
+    panel.scrollTop = panel.scrollHeight;
+  }, [open, phase, statusMsg]);
 
   useEffect(() => {
     if (!import.meta.env.VITE_CAPTURE) return;
@@ -388,8 +402,7 @@ export function RecordTrackPanel({
       const stopped = await api.stopNativeCapture();
       if (stopped.warning) {
         const warning = t("record.err.partial");
-        setStatusMsg(warning);
-        onError(warning);
+        reportCaptureError(warning);
       }
       takeIndexRef.current += 1;
       let reviewUrl = "";
@@ -417,8 +430,7 @@ export function RecordTrackPanel({
       const msg = t("record.err.start", {
         detail: e instanceof Error ? e.message : String(e),
       });
-      setStatusMsg(msg);
-      onError(msg);
+      reportCaptureError(msg);
       setPhase("armed");
     } finally {
       nativeStopInFlightRef.current = false;
@@ -511,8 +523,7 @@ export function RecordTrackPanel({
         const message = t("record.monitor.vst3StartError", {
           detail: error instanceof Error ? error.message : String(error),
         });
-        setStatusMsg(message);
-        onError(message);
+        reportCaptureError(message);
       });
   }, [
     deviceId,
@@ -554,8 +565,7 @@ export function RecordTrackPanel({
           const message = status.renderError
             ? t("record.monitor.vst3RuntimeError")
             : t("record.monitor.vst3Overflow");
-          setStatusMsg(message);
-          onError(message);
+          reportCaptureError(message);
         })
         .catch(() => undefined);
     }, 250);
@@ -764,8 +774,7 @@ export function RecordTrackPanel({
         engine === "native" && e instanceof Error
           ? e.message
           : mapGetUserMediaError(e);
-      setStatusMsg(msg);
-      onError(msg);
+      reportCaptureError(msg);
     }
   }
 
@@ -810,8 +819,7 @@ export function RecordTrackPanel({
     }
     if (startAction === "missing-transport") {
       const message = t("record.punch.noPlayback");
-      setStatusMsg(message);
-      onError(message);
+      reportCaptureError(message);
       setPhase("armed");
       return;
     }
@@ -819,15 +827,13 @@ export function RecordTrackPanel({
     const initialTransportState = transport?.readTransport?.();
     if (!transport || !(initialTransportState?.ready ?? transport.ready)) {
       const message = t("record.punch.noPlayback");
-      setStatusMsg(message);
-      onError(message);
+      reportCaptureError(message);
       setPhase("armed");
       return;
     }
     if (punchOutMs <= punchInMs) {
       const message = t("record.punch.invalid");
-      setStatusMsg(message);
-      onError(message);
+      reportCaptureError(message);
       setPhase("armed");
       return;
     }
@@ -864,8 +870,7 @@ export function RecordTrackPanel({
       const message = t("record.punch.startFailed", {
         detail: error instanceof Error ? error.message : String(error),
       });
-      setStatusMsg(message);
-      onError(message);
+      reportCaptureError(message);
       stopRecorderNow(false);
     }
   }
@@ -897,8 +902,7 @@ export function RecordTrackPanel({
         const msg = t("record.err.nativeStart", {
           detail: e instanceof Error ? e.message : String(e),
         });
-        setStatusMsg(msg);
-        onError(msg);
+        reportCaptureError(msg);
       }
       return;
     }
@@ -1030,8 +1034,7 @@ export function RecordTrackPanel({
       const msg = t("record.err.start", {
         detail: e instanceof Error ? e.message : String(e),
       });
-      setStatusMsg(msg);
-      onError(msg);
+      reportCaptureError(msg);
     }
   }
 
@@ -1050,8 +1053,7 @@ export function RecordTrackPanel({
         },
         onFailure: () => {
           const message = t("record.err.pauseFailed");
-          setStatusMsg(message);
-          onError(message);
+          reportCaptureError(message);
         },
       });
       return;
@@ -1081,8 +1083,7 @@ export function RecordTrackPanel({
         },
         onFailure: () => {
           const message = t("record.err.resumeFailed");
-          setStatusMsg(message);
-          onError(message);
+          reportCaptureError(message);
         },
       });
       return;
@@ -1137,8 +1138,7 @@ export function RecordTrackPanel({
       const msg = t("record.err.finalize", {
         detail: e instanceof Error ? e.message : String(e),
       });
-      setStatusMsg(msg);
-      onError(msg);
+      reportCaptureError(msg);
       setPhase("review");
     }
   }
@@ -1217,12 +1217,12 @@ export function RecordTrackPanel({
     punchEnabled && punchOutMs > 0 && punchOutMs <= punchInMs;
 
   return (
-    <section className="record-panel" aria-labelledby="record-panel-title">
+    <section ref={panelRef} className="record-panel" aria-labelledby="record-panel-title">
       <p className="sr-only" role="status">
         {recordingAnnouncement}
       </p>
       <header className="record-panel-header">
-        <h3 id="record-panel-title">{t("record.title")}</h3>
+        <h3 id="record-panel-title" tabIndex={-1}>{t("record.title")}</h3>
         <button type="button" className="btn ghost" onClick={handleClose}>
           {t("record.close")}
         </button>
@@ -1536,20 +1536,32 @@ export function RecordTrackPanel({
         )}
       </div>
 
-      <div className="record-vu" aria-hidden>
-        <div className="record-vu-fill" style={{ width: `${level * 100}%` }} />
-      </div>
-      <p className="record-elapsed">
-        {phase === "countdown"
-          ? t("record.countdown.left", { n: String(countdownLeft) })
-          : t("record.elapsed", { time: elapsedLabel })}
-        {phase === "paused" ? ` · ${t("record.state.paused")}` : ""}
-        {pendingTakes.length > 0
-          ? ` · ${t("record.takes.count", { n: String(pendingTakes.length) })}`
-          : ""}
-      </p>
+      {phase === "review" && pendingTakes.length > 0 && (
+        <ul className="record-takes">
+          {pendingTakes.map((take) => (
+            <li key={take.sessionId}>
+              <span>{take.label}</span>
+              <audio className="record-review" controls src={take.reviewUrl} />
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {statusMsg && <ErrorNotice message={statusMsg} className="banner warn" />}
 
       <div className="btn-row record-actions">
+        <div className="record-vu" aria-hidden>
+          <div className="record-vu-fill" style={{ width: `${level * 100}%` }} />
+        </div>
+        <p className="record-elapsed">
+          {phase === "countdown"
+            ? t("record.countdown.left", { n: String(countdownLeft) })
+            : t("record.elapsed", { time: elapsedLabel })}
+          {phase === "paused" ? ` · ${t("record.state.paused")}` : ""}
+          {pendingTakes.length > 0
+            ? ` · ${t("record.takes.count", { n: String(pendingTakes.length) })}`
+            : ""}
+        </p>
         {(phase === "idle" || phase === "arming") && (
           <button
             type="button"
@@ -1635,23 +1647,6 @@ export function RecordTrackPanel({
           </button>
         )}
       </div>
-
-      {phase === "review" && pendingTakes.length > 0 && (
-        <ul className="record-takes">
-          {pendingTakes.map((take) => (
-            <li key={take.sessionId}>
-              <span>{take.label}</span>
-              <audio className="record-review" controls src={take.reviewUrl} />
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {statusMsg && (
-        <p className="banner warn" role="alert">
-          {statusMsg}
-        </p>
-      )}
     </section>
   );
 }

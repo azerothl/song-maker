@@ -1636,6 +1636,11 @@ export function SongScreen({ initialWorkspace = "create" }: { initialWorkspace?:
             onRequestInstrumentalPart={onRequestInstrumentalPart}
             onOpenInstrumentalPart={closeMidiEditor}
             onOpenAssistant={() => selectWorkspace("assistant")}
+            onOpenScoreEditor={() => {
+              setScoreMode("edit");
+              selectWorkspace("score");
+              requestAnimationFrame(() => document.getElementById("score-mode-edit")?.focus());
+            }}
             legoSidecarReady={legoSidecarReady}
             legoLicenseAccepted={legoLicenseAccepted}
             playback={playback}

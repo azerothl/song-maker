@@ -14,7 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, it } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
-import { contrastRatio } from "../lib/firstLaunch.ts";
+import { contrastRatio, MIX_ONLY_STORAGE_KEY } from "../lib/firstLaunch.ts";
 
 const ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -258,6 +258,47 @@ describe("first-launch fold + Demucs focus (#199 / #196)", () => {
     await browser?.close();
     if (proc) await stopCaptureViteServer(proc);
   });
+
+  for (const [locale, width, height] of [["fr", 960, 640], ["en", 1440, 900]] as const) {
+    it(`${locale}: a GPU user can skip the models without accepting either license (${width}×${height})`, async () => {
+      const page = await browser!.newPage({ viewport: { width, height } });
+      try {
+        await page.addInitScript((lang) => localStorage.setItem("song-maker.locale", lang), locale);
+        await page.goto(BASE, { waitUntil: "networkidle" });
+        const skip = page.getByRole("button", {
+          name: locale === "fr" ? "Ouvrir sans télécharger" : "Open without downloading",
+        });
+        const download = page.locator(".fl-actions .fl-btn");
+        const yue = page.locator("#fl-license-accept");
+        const separator = page.locator("#fl-htdemucs-license-accept");
+        await skip.waitFor();
+        assert.equal(await yue.isChecked(), false);
+        assert.equal(await separator.isChecked(), false);
+        assert.equal(await download.isDisabled(), true);
+        for (const control of [skip, download, yue, separator]) {
+          const box = await control.boundingBox();
+          assert.ok(box && box.x >= 0 && box.y >= 0 && box.y + box.height <= height && box.x + box.width <= width);
+        }
+        await page.keyboard.press("Tab");
+        assert.ok(await skip.evaluate((el) => el.matches(":focus-visible")));
+        await page.keyboard.press("Enter");
+        await page.locator("main h1").filter({ hasText: locale === "fr" ? "Bibliothèque" : "Library" }).waitFor();
+        assert.equal(await page.evaluate((key) => localStorage.getItem(key), MIX_ONLY_STORAGE_KEY), "1");
+
+        // Fresh launch with the model path selected: both agreements remain mandatory.
+        await page.evaluate((key) => localStorage.removeItem(key), MIX_ONLY_STORAGE_KEY);
+        await page.reload({ waitUntil: "networkidle" });
+        await yue.check();
+        assert.equal(await download.isDisabled(), true);
+        await separator.check();
+        assert.equal(await download.isEnabled(), true);
+        await yue.uncheck();
+        assert.equal(await download.isDisabled(), true);
+      } finally {
+        await page.close();
+      }
+    });
+  }
 
   it("case HTDemucs visible sans scroll à 1280×720", async () => {
     const page = await browser!.newPage();

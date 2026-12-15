@@ -43,12 +43,17 @@ function clipPlacementFromMix(c: MixClip) {
 export function mixNeedsClipProcessingBakeCore(
   mix: MixDoc | null | undefined,
   projectTempoBpm: number | null,
+  mode: "playback" | "export" = "playback",
 ): boolean {
   if (!mix) return false;
   const projectTempo = mix.tempoMap?.[0]?.quarterBpm ?? projectTempoBpm;
   for (const track of mix.tracks) {
     for (const c of track.clips) {
-      if (c.takeActive === false) return true;
+      if (c.takeActive === false) {
+        // The native WAV exporter already selects takes; live playback still needs placement.
+        if (mode === "playback") return true;
+        continue;
+      }
       if (c.processingEnabled === false) continue;
       const stretch = resolveClipStretchRatio({
         ...(c.processingEnabled !== undefined

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { importMidiBytes } from "../lib/score";
 import { after, before, describe, it } from "node:test";
 import { chromium, type Browser } from "playwright";
 import type { ViteDevServer } from "vite";
@@ -24,6 +26,97 @@ after(async () => {
 });
 
 describe("ajout de piste dans Studio", () => {
+  for (const [locale, width, height] of [["fr", 960, 640], ["en", 1440, 900]] as const) {
+    it(`${locale}: first take stays usable at ${width}×${height}, even after an error and reopening`, async () => {
+      const page = await browser.newPage({ viewport: { width, height } });
+      try {
+        await page.addInitScript((lang) => {
+          localStorage.setItem("song-maker.locale", lang);
+          navigator.mediaDevices.getUserMedia = async () => {
+            throw new DOMException("Test", "NotAllowedError");
+          };
+        }, locale);
+        await page.goto(baseUrl);
+        const firstTake = page.locator(".studio-empty-actions").getByRole("button", {
+          name: locale === "fr" ? "Enregistrer une piste" : "Record a track",
+        });
+        await firstTake.press("Enter");
+        const actions = page.locator(".record-actions");
+        const visibleControl = async () => {
+          const canHit = await actions.getByRole("button").first().evaluate((btn) => {
+            const rect = btn.getBoundingClientRect();
+            const top = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+            return rect.y >= 0 && rect.bottom <= window.innerHeight && btn.contains(top);
+          });
+          assert.equal(canHit, true, "Record controls must not be clipped below the player");
+        };
+        await page.waitForFunction(() => document.activeElement?.id === "record-panel-title");
+        await visibleControl();
+        await actions.getByRole("button").press("Enter");
+        const error = page.locator(".record-panel").getByRole("alert");
+        await error.waitFor();
+        assert.match(await error.innerText(), locale === "fr" ? /Autorisez-le/ : /Allow it/);
+        await visibleControl();
+        await page.locator(".record-panel-header button").press("Enter");
+        await page.waitForFunction(() => document.activeElement?.closest(".studio-empty-actions") != null);
+        assert.ok(await firstTake.evaluate((el) => el === document.activeElement));
+
+        await firstTake.click();
+        await page.evaluate(() => window.__captureSetRecordPhase?.("review"));
+        const preview = page.locator(".record-review");
+        await preview.waitFor();
+        await visibleControl();
+        await page.locator(".production-add-track-btn").press("Enter");
+        await page.getByRole("dialog").getByRole("button", {
+          name: locale === "fr" ? "Enregistrer une prise" : "Record a take",
+        }).press("Enter");
+        await page.waitForFunction(() => document.activeElement?.id === "record-panel-title");
+        assert.ok(await preview.isVisible(), "Reopening must not reset a pending take");
+        await visibleControl();
+      } finally {
+        await page.close();
+      }
+    });
+  }
+
+  it("imports, edits with the keyboard and re-exports a MIDI file from a blank Studio", async () => {
+    const page = await browser.newPage({ viewport: { width: 960, height: 640 } });
+    try {
+      await page.goto(baseUrl);
+      await page.getByRole("button", { name: "Partition et MIDI" }).press("Enter");
+      await page.waitForFunction(() => document.activeElement?.id === "score-mode-edit");
+      // Type 0, 480 PPQ, two quarter notes: C4 then E4.
+      const bytes = Buffer.from(
+        "4d546864000000060000000101e04d54726b0000001600903c648360803c0000904064836080400000ff2f00",
+        "hex",
+      );
+      const picker = page.waitForEvent("filechooser");
+      await page.getByRole("button", { name: "Importer MIDI" }).press("Enter");
+      await (await picker).setFiles({ name: "two.mid", mimeType: "audio/midi", buffer: bytes });
+      const notes = page.locator(".piano-note");
+      await notes.nth(1).waitFor();
+      await notes.first().press("Enter");
+      await page.keyboard.press("ArrowUp");
+      await page.locator('.piano-note[aria-label*="C#4"]').waitFor();
+      await page.getByRole("tab", { name: "Portée", exact: true }).click();
+      await page.locator(".abc-staff-paper svg").first().waitFor();
+      await page.getByRole("tab", { name: "Éditeur de notes", exact: true }).click();
+
+      const saved = page.waitForEvent("download");
+      await page.getByRole("button", { name: "Exporter MIDI" }).press("Enter");
+      const file = await saved;
+      assert.match(file.suggestedFilename(), /\.mid$/);
+      const exported = importMidiBytes(readFileSync(await file.path())).document;
+      assert.deepEqual(
+        exported.voices.flatMap(({ notes }) => notes.map(({ pitch, startTick, durationTick }) =>
+          [pitch, startTick, durationTick])),
+        [[61, 0, 960], [64, 960, 960]],
+      );
+    } finally {
+      await page.close();
+    }
+  });
+
   it("garde l’état de génération visible dans le Studio pendant le travail", async () => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     try {

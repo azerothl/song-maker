@@ -7,7 +7,6 @@ import {
   useRef,
   useState,
 } from "react";
-import * as abcjs from "abcjs";
 import { subscribePlaybackPosition } from "../lib/playbackPosition";
 import type { NoteTimingEvent, TimingCallbacks } from "abcjs";
 import {
@@ -183,6 +182,7 @@ export function AbcStaffView({
   const [reducedMotion, setReducedMotion] = useState(false);
   const [staffWidth, setStaffWidth] = useState(640);
   const [renderError, setRenderError] = useState<string | null>(null);
+  const [abcjs, setAbcjs] = useState<typeof import("abcjs") | null>(null);
   const [renderWarnings, setRenderWarnings] = useState<string[]>([]);
   const [warningsExpanded, setWarningsExpanded] = useState(false);
   const [seekHint, setSeekHint] = useState<string | null>(null);
@@ -369,9 +369,19 @@ export function AbcStaffView({
     reducedMotion,
   ]);
 
+  // Opening the Studio or piano roll does not require the notation renderer.
+  useEffect(() => {
+    let mounted = true;
+    void import("abcjs").then(
+      (renderer) => { if (mounted) setAbcjs(renderer); },
+      () => { if (mounted) setRenderError(t("score.staff.loadFailed")); },
+    );
+    return () => { mounted = false; };
+  }, []);
+
   useEffect(() => {
     const paper = paperRef.current;
-    if (!paper) return;
+    if (!paper || !abcjs) return;
 
     timingRef.current?.stop();
     timingRef.current = null;
@@ -461,7 +471,7 @@ export function AbcStaffView({
       timingRef.current = null;
       clearHighlights(paper);
     };
-  }, [visibleAbc, scale, staffWidth]);
+  }, [abcjs, visibleAbc, scale, staffWidth]);
 
   useLayoutEffect(() => {
     if (!windowing) return;
@@ -541,7 +551,9 @@ export function AbcStaffView({
         {!playbackReady && (
           <span className="hint">{t("score.staff.syncHint")}</span>
         )}
-        {isStale && (
+        {!abcjs && !renderError ? (
+          <span className="hint" role="status">{t("score.staff.loading")}</span>
+        ) : isStale && (
           <span className="hint" aria-live="polite">
             {t("score.staff.composing")}
           </span>

@@ -34,23 +34,30 @@ import {
   type PortablePackagePlan,
 } from "./projectPackage";
 
+function hasActiveRecording(track: MixDoc["tracks"][number]): boolean {
+  return track.clips.some(clip => clip.takeActive !== false && clip.sourcePath);
+}
+
 /** Quick export can target a different project than the one open in Studio. */
 export async function exportSavedProjectWav(projectId: string): Promise<string> {
   const mix = await api.loadMix(projectId);
-  if (!mix || (!mix.vst3MasterInsert?.enabled && !mix.tracks.some(track =>
-    track.role === "midi" || track.vst3Effects?.some(effect => effect.enabled)
-  ))) {
-    return api.exportAudio(projectId, "wav");
-  }
+  if (!mix) return api.exportAudio(projectId, "wav");
 
-  // A MIDI-only arrangement has no WAV stems for playback_sources to resolve.
-  const sources = mix.tracks.some(track => track.clips.some(clip => clip.sourcePath))
-    ? await api.playbackSources(projectId)
-    : null;
+  // Decide from the exported project, not the one currently open in Studio.
   const disk = await api.loadProductionOverlayDisk(projectId, mix.id).catch(() => null);
   const savedOverlay = disk
     ? normalizeProductionOverlay(disk, mix.id)
     : loadProductionOverlay(mix.id, projectId);
+  const needsInstrumentOrPlugin = mix.vst3MasterInsert?.enabled || mix.tracks.some(
+    track => track.role === "midi" || track.vst3Effects?.some(effect => effect.enabled),
+  );
+  if (!needsInstrumentOrPlugin && !shouldUseProductionExport(mix, savedOverlay)) {
+    return api.exportAudio(projectId, "wav");
+  }
+  // A MIDI-only arrangement has no WAV stems for playback_sources to resolve.
+  const sources = mix.tracks.some(hasActiveRecording)
+    ? await api.playbackSources(projectId)
+    : null;
   return exportProjectAudio(projectId, "wav", mix, sources, { savedOverlay });
 }
 
@@ -87,11 +94,19 @@ export async function exportProjectAudio(
       "Pour appliquer l’effet VST3, séparez d’abord la prise en pistes dans Production.",
     );
   }
-  if (
-    (shouldUseProductionExport() || vst3Enabled || vst3TrackEnabled || midiEnabled) &&
-    mix &&
-    (midiEnabled || (sources?.mode === "stems" && sources.stems.length > 0))
-  ) {
+  const needsBake = shouldUseProductionExport(mix, options?.savedOverlay);
+  const hasStems = sources?.mode === "stems" && sources.stems.length > 0;
+  const needsPcm = needsBake || vst3Enabled || vst3TrackEnabled || midiEnabled;
+  if (needsPcm && mix) {
+    // An absent active recording must not be replaced by a generation or a silent stem.
+    const available = new Set(hasStems ? sources.stems.map(stem => stem.trackId) : []);
+    const anySolo = mix.tracks.some(track => track.solo);
+    const missing = mix.tracks.find(track =>
+      !track.mute && (!anySolo || track.solo) && hasActiveRecording(track) && !available.has(track.id),
+    );
+    if (missing) throw new Error(t("export.clips.sourceMissing", { name: missing.name }));
+  }
+  if (needsPcm && mix && (midiEnabled || hasStems)) {
     const { stems, sampleRate, renderMix } = await prepareMixRenderSources(mix, sources, score);
     const processedStems = await processTrackVst3Effects(renderMix, stems);
     const overlay = options?.savedOverlay;
