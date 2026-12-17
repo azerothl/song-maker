@@ -29,7 +29,7 @@ import {
   type DelayDivision,
   measureLoudnessFromPcm,
   parametricBandsFromParams,
-  sampleAutomationPoints,
+  sampleSortedAutomationPoints,
 } from "./dsp.js";
 import {
   applyPitchCorrect,
@@ -44,7 +44,11 @@ export class MixAutomationEngineImpl implements MixAutomationEngine {
   private readonly lanes = new Map<string, AutomationLane[]>();
 
   listLanes(mixId: string): AutomationLane[] {
-    return [...(this.lanes.get(mixId) ?? [])];
+    // Do not expose mutable point references that can invalidate the sorted order.
+    return (this.lanes.get(mixId) ?? []).map((lane) => ({
+      ...lane,
+      points: lane.points.map((point) => ({ ...point })),
+    }));
   }
 
   setLane(mixId: string, lane: AutomationLane): void {
@@ -54,7 +58,9 @@ export class MixAutomationEngineImpl implements MixAutomationEngine {
     );
     next.push({
       ...lane,
-      points: [...lane.points].sort((a, b) => a.timeMs - b.timeMs),
+      points: lane.points
+        .map((point) => ({ ...point }))
+        .sort((a, b) => a.timeMs - b.timeMs),
     });
     this.lanes.set(mixId, next);
   }
@@ -71,7 +77,7 @@ export class MixAutomationEngineImpl implements MixAutomationEngine {
     if (!lane || lane.points.length === 0) {
       return 0;
     }
-    return sampleAutomationPoints(lane.points, timeMs);
+    return sampleSortedAutomationPoints(lane.points, timeMs);
   }
 }
 

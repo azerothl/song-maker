@@ -461,11 +461,37 @@ fn timeline_len_samples(mix: &MixDoc) -> usize {
     let mut max_end = 0usize;
     for track in &mix.tracks {
         for clip in &track.clips {
+            if !clip.take_active || clip.duration_ms <= 0 {
+                continue;
+            }
             let end = ms_to_samples(clip.start_ms.saturating_add(clip.duration_ms));
             max_end = max_end.max(end);
         }
     }
     max_end.max(1)
+}
+
+/// Match playback_sources when the only recordings are inactive and the
+/// project still has a generation. Never substitute it for missing active audio.
+pub(crate) fn render_export_mix(
+    mix: &MixDoc,
+    project_root: &Path,
+    generation_id: Option<&str>,
+    out_wav: &Path,
+) -> Result<f32, String> {
+    let mut recordings = mix
+        .tracks
+        .iter()
+        .flat_map(|track| &track.clips)
+        .filter(|clip| !clip.source_path.is_empty())
+        .peekable();
+    if recordings.peek().is_some() && !recordings.any(|clip| clip.take_active) {
+        let id = generation_id.ok_or("Mix actif sans pistes audio lisibles.")?;
+        let source = project_root.join("generations").join(id).join("audio.wav");
+        std::fs::copy(source, out_wav).map_err(|error| error.to_string())?;
+        return Ok(0.0);
+    }
+    render_mix(mix, project_root, out_wav)
 }
 
 pub fn render_mix(mix: &MixDoc, project_root: &Path, out_wav: &Path) -> Result<f32, String> {
@@ -483,7 +509,7 @@ pub fn render_mix(mix: &MixDoc, project_root: &Path, out_wav: &Path) -> Result<f
         let (pan_l, pan_r) = pan_gains(track.pan);
         let track_lin = db_to_linear(track.gain_db);
         for clip in &track.clips {
-            if clip.source_path.is_empty() || clip.duration_ms <= 0 {
+            if !clip.take_active || clip.source_path.is_empty() || clip.duration_ms <= 0 {
                 continue;
             }
             let path = resolve_clip_path(project_root, clip);
@@ -800,6 +826,65 @@ pub fn wav_duration_ms(path: &Path) -> Result<i64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wav_export_respects_saved_take_and_ignores_missing_inactive_audio() {
+        let dir = std::env::temp_dir().join(format!("song-maker-takes-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wav = dir.join("mix.wav");
+        // Distinct polarity, same punch window. A is longer than B.
+        for (name, value, len) in [("a.wav", 0.25_f32, 20), ("b.wav", -0.5, 10)] {
+            let pcm = value.to_le_bytes().repeat(ms_to_samples(len));
+            write_interleaved_f32_wav(&pcm, SAMPLE_RATE, 1, &dir.join(name)).unwrap();
+        }
+        let mut mix = empty_mix("mix-v1");
+        append_user_audio_takes(
+            &mut mix,
+            &[("a.wav", "a", 20, "A"), ("b.wav", "b", 10, "B")],
+            "Voice",
+            75,
+            None,
+        );
+        let render_saved = |mix: &MixDoc| {
+            let json = serde_json::to_string(mix).unwrap();
+            let saved = serde_json::from_str(&json).unwrap();
+            render_mix(&saved, &dir, &wav).unwrap();
+            let (left, _, _) = read_stereo_f32(&wav).unwrap();
+            let start = ms_to_samples(75);
+            assert!(left[..start].iter().all(|sample| *sample == 0.0));
+            left
+        };
+        let b = render_saved(&mix);
+        assert_eq!(b.len(), ms_to_samples(85));
+        assert!((b[ms_to_samples(75)] + 0.5 * pan_gains(0.0).0).abs() < 1e-6);
+        mix.tracks[0].clips[0].take_active = true;
+        mix.tracks[0].clips[1].take_active = false;
+        let a = render_saved(&mix);
+        assert_eq!(a.len(), ms_to_samples(95));
+        assert!((a[ms_to_samples(75)] - 0.25 * pan_gains(0.0).0).abs() < 1e-6);
+        std::fs::remove_file(dir.join("b.wav")).unwrap();
+        assert_eq!(render_saved(&mix), a);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn generation_fallback_only_when_no_recording_is_active() {
+        let dir = std::env::temp_dir().join(format!("song-maker-fallback-{}", Uuid::new_v4()));
+        let generation = dir.join("generations").join("g").join("audio.wav");
+        let out = dir.join("export.wav");
+        write_interleaved_f32_wav(&[0; 96], SAMPLE_RATE, 1, &generation).unwrap();
+        let mut mix = empty_mix("mix-v1");
+        append_user_audio_track(&mut mix, "missing.wav", "a", 100, "Voice", 0);
+        assert!(render_export_mix(&mix, &dir, Some("g"), &out).is_err());
+        mix.tracks[0].clips[0].take_active = false;
+        assert!(render_export_mix(&mix, &dir, None, &out).is_err());
+        render_export_mix(&mix, &dir, Some("g"), &out).unwrap();
+        assert_eq!(
+            std::fs::read(out).unwrap(),
+            std::fs::read(generation).unwrap()
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn passage_splice_preserves_samples_and_rejects_out_of_bounds() {

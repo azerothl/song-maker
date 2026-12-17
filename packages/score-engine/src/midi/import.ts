@@ -1,3 +1,4 @@
+import { assembleSmf, sharpFlatToTonic } from "./smf.js";
 import { INTERNAL_PPQ } from "../constants.js";
 import {
   ScoreEngineError,
@@ -383,12 +384,8 @@ function parseSmf(bytes: Uint8Array): ParsedMidi {
         } else if (metaType === 0x59 && len >= 2) {
           hasGlobalMetadata = true;
           const sf = data[0]! > 127 ? data[0]! - 256 : data[0]!;
-          const mi = data[1]!;
-          keySignatures.push({
-            tick,
-            tonic: sharpFlatToTonic(sf),
-            mode: mi === 1 ? "minor" : "major",
-          });
+          const mode = data[1] === 1 ? "minor" : "major";
+          keySignatures.push({ tick, tonic: sharpFlatToTonic(sf, mode), mode });
         } else if (metaType === 0x03) {
           trackName = new TextDecoder("utf-8").decode(data);
         }
@@ -459,15 +456,6 @@ function parseSmf(bytes: Uint8Array): ParsedMidi {
   };
 }
 
-function sharpFlatToTonic(sf: number): string {
-  const majors = ["C", "G", "D", "A", "E", "B", "F#", "C#"];
-  const flats = ["C", "F", "Bb", "Eb", "Ab", "Db", "Gb", "Cb"];
-  if (sf >= 0) {
-    return majors[Math.min(sf, 7)] ?? "C";
-  }
-  return flats[Math.min(-sf, 7)] ?? "C";
-}
-
 function readAscii(bytes: Uint8Array, start: number, len: number): string {
   return String.fromCharCode(...bytes.subarray(start, start + len));
 }
@@ -503,11 +491,6 @@ export function buildMinimalMidi(options: {
   notes: { startTick: number; durationTick: number; pitch: number; velocity?: number }[];
 }): Uint8Array {
   const ppq = options.ppq ?? 480;
-  const parts: number[] = [];
-  // MThd
-  parts.push(...[0x4d, 0x54, 0x68, 0x64]);
-  parts.push(...u32(6), ...u16(0), ...u16(1), ...u16(ppq));
-
   const track: number[] = [];
   // tempo
   const uspq = Math.round(60_000_000 / (options.tempoBpm ?? 88));
@@ -546,16 +529,9 @@ export function buildMinimalMidi(options: {
   }
   track.push(0x00, 0xff, 0x2f, 0x00);
 
-  parts.push(...[0x4d, 0x54, 0x72, 0x6b], ...u32(track.length), ...track);
-  return Uint8Array.from(parts);
+  return assembleSmf(0, ppq, [track]);
 }
 
-function u16(n: number): number[] {
-  return [(n >> 8) & 0xff, n & 0xff];
-}
-function u32(n: number): number[] {
-  return [(n >> 24) & 0xff, (n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff];
-}
 function writeVarLen(value: number): number[] {
   const buffer: number[] = [];
   let v = value;

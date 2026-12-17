@@ -1,32 +1,41 @@
 import type { AutomationPoint } from "./types.js";
 
-/** Linear interpolation between sorted automation points. */
+/** Standalone callers can supply points in any order. */
 export function sampleAutomationPoints(
   points: AutomationPoint[],
   timeMs: number,
 ): number {
-  if (points.length === 0) {
-    return 0;
+  return sampleSortedAutomationPoints(
+    [...points].sort((a, b) => a.timeMs - b.timeMs),
+    timeMs,
+  );
+}
+
+/** Engine lanes are sorted on write. Never copy or re-sort in the audio loop. */
+export function sampleSortedAutomationPoints(
+  points: readonly AutomationPoint[],
+  timeMs: number,
+): number {
+  if (points.length === 0) return 0;
+  if (timeMs <= points[0]!.timeMs) return points[0]!.value;
+  const last = points[points.length - 1]!;
+  if (timeMs >= last.timeMs || Number.isNaN(timeMs)) return last.value;
+
+  // First point at/after the sample. At coincident interior points, hit the
+  // first value exactly at the boundary, then interpolate from the last.
+  let lo = 1;
+  let hi = points.length - 1;
+  while (lo < hi) {
+    const mid = lo + Math.floor((hi - lo) / 2);
+    if (points[mid]!.timeMs < timeMs) lo = mid + 1;
+    else hi = mid;
   }
-  const sorted = [...points].sort((a, b) => a.timeMs - b.timeMs);
-  if (timeMs <= sorted[0]!.timeMs) {
-    return sorted[0]!.value;
-  }
-  const last = sorted[sorted.length - 1]!;
-  if (timeMs >= last.timeMs) {
-    return last.value;
-  }
-  for (let i = 0; i < sorted.length - 1; i++) {
-    const a = sorted[i]!;
-    const b = sorted[i + 1]!;
-    if (timeMs >= a.timeMs && timeMs <= b.timeMs) {
-      const span = b.timeMs - a.timeMs;
-      if (span <= 0) return b.value;
-      const t = (timeMs - a.timeMs) / span;
-      return a.value + (b.value - a.value) * t;
-    }
-  }
-  return last.value;
+  const a = points[lo - 1]!;
+  const b = points[lo]!;
+  const span = b.timeMs - a.timeMs;
+  if (span <= 0) return b.value;
+  const t = (timeMs - a.timeMs) / span;
+  return a.value + (b.value - a.value) * t;
 }
 
 export function dbToLinear(db: number): number {

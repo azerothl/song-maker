@@ -11,6 +11,35 @@ import {
 } from "../src/index.js";
 
 describe("MIDI export round-trip", () => {
+  it("préserve les tonalités mineures et les noms UTF-8 de plus de 127 octets", () => {
+    const { document } = importMidiToScoreDocument(buildMinimalMidi({
+      notes: [{ startTick: 0, durationTick: 60, pitch: 60 }],
+    }));
+    document.voices[0]!.name = "Chœur d’été — Mélodie 🎶 ".repeat(5);
+    document.keySignatures = ["Ab", "Bb", "A", "E", "F#", "A#"].map((tonic, i) => ({
+      tick: i * 960, mode: "minor", tonic,
+    }));
+    const bytes = exportScoreDocumentToMidi(document);
+    const { document: again } = importMidiToScoreDocument(bytes);
+    assert.deepEqual(again.keySignatures, document.keySignatures);
+    assert.equal(again.voices[0]!.name, document.voices[0]!.name);
+  });
+
+  it("réimporte une piste dense sans dépasser la limite d’arguments JavaScript", () => {
+    const notes = Array.from({ length: 32_000 }, (_, i) => ({
+      startTick: i * 60, durationTick: 30, pitch: 60 + i % 12, velocity: 50 + i % 60,
+    }));
+    const { document } = importMidiToScoreDocument(buildMinimalMidi({ ppq: 960, notes }));
+    const bytes = exportScoreDocumentToMidi(document);
+    const { document: again } = importMidiToScoreDocument(bytes);
+    assert.equal(again.voices.length, 1);
+    assert.deepEqual(
+      again.voices[0]!.notes.map(({ startTick, durationTick, pitch, velocity }) =>
+        ({ startTick, durationTick, pitch, velocity })),
+      notes,
+    );
+  });
+
   it("conserve les contrôleurs, les canaux et les positions à travers un changement de tempo", () => {
     const seed = buildMinimalMidi({ ppq: 960, tempoBpm: 120, notes: [
       { startTick: 0, durationTick: 480, pitch: 60 },

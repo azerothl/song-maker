@@ -138,6 +138,7 @@ type ProductionWorkspaceProps = {
   }) => Promise<void>;
   onOpenInstrumentalPart?: () => void;
   onOpenAssistant?: () => void;
+  onOpenScoreEditor?: () => void;
   legoSidecarReady?: boolean;
   legoLicenseAccepted?: boolean;
   playback: PlaybackView | null;
@@ -225,6 +226,7 @@ export function ProductionWorkspace({
   onRequestInstrumentalPart,
   onOpenInstrumentalPart,
   onOpenAssistant,
+  onOpenScoreEditor,
   legoSidecarReady = false,
   legoLicenseAccepted = false,
   playback,
@@ -262,6 +264,21 @@ export function ProductionWorkspace({
       }),
     [project, mix, playback?.duration, sourceDurationMsByTrack],
   );
+
+  const recordReturnRef = useRef<HTMLButtonElement | null>(null);
+  function openRecorder(trigger: HTMLButtonElement | null) {
+    // Reopening the recorder must never discard a take in progress.
+    recordReturnRef.current = trigger;
+    setRecordOpen(true);
+    requestAnimationFrame(() => document.getElementById("record-panel-title")?.focus());
+  }
+
+  function closeRecorder() {
+    setRecordOpen(false);
+    const trigger = recordReturnRef.current;
+    recordReturnRef.current = null;
+    requestAnimationFrame(() => trigger?.focus());
+  }
 
   const mixAssistBtnRef = useRef<HTMLButtonElement>(null);
   const separateAnchorRef = useRef<HTMLButtonElement | null>(null);
@@ -603,7 +620,7 @@ export function ProductionWorkspace({
               importingAudio={importingAudio}
               recordOpen={recordOpen}
               onImport={() => void onImportUserAudio()}
-              onToggleRecord={() => setRecordOpen((v) => !v)}
+              onOpenRecord={openRecorder}
               onAddMidiTrack={onAddMidiTrack}
               onAddInstrumentalPart={
                 onRequestInstrumentalPart
@@ -663,7 +680,7 @@ export function ProductionWorkspace({
           mix={mix}
           clipViewPrefs={clipViewPrefs}
           playback={playback}
-          onClose={() => setRecordOpen(false)}
+          onClose={closeRecorder}
           onTrackAdded={(m) => void onUserTrackAdded(m)}
           onError={setError}
         />
@@ -1547,11 +1564,43 @@ export function ProductionWorkspace({
                 <div className="studio-empty-track-label">{t("production.studio.empty.track")}</div>
                 <div className="studio-empty-lane-content">
                   <strong>{t("production.studio.empty.title")}</strong>
-                  <span>{t("production.studio.empty.hint")}</span>
-                  {onAddActiveTake && (
+                  {onAddActiveTake ? (
                     <button type="button" className="btn" disabled={busy} onClick={onAddActiveTake}>
                       {t("takes.addToArrangement")}
                     </button>
+                  ) : (
+                    <>
+                      <span>{t("production.studio.empty.hint")}</span>
+                      <div className="btn-row studio-empty-actions">
+                        <button
+                          type="button"
+                          className="btn primary"
+                          disabled={busy || importingAudio || recordOpen}
+                          onClick={() => void onImportUserAudio()}
+                        >
+                          {t(importingAudio ? "mix.importing" : "mix.importAudio")}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={busy || importingAudio}
+                          aria-expanded={recordOpen}
+                          onClick={(event) => openRecorder(event.currentTarget)}
+                        >
+                          {t("record.title")}
+                        </button>
+                        {onOpenScoreEditor && (
+                          <button
+                            type="button"
+                            className="btn"
+                            disabled={busy || importingAudio || recordOpen}
+                            onClick={onOpenScoreEditor}
+                          >
+                            {t("production.studio.empty.score")}
+                          </button>
+                        )}
+                      </div>
+                    </>
                   )}
                 </div>
               </div>
@@ -1652,9 +1701,11 @@ export function ProductionWorkspace({
           void onSeparate();
         }}
       />
-      <p className="production-edit-footer hint" role="status">
-        {t(`production.edit.${editTool}.hint`)}
-      </p>
+      {(!studioMode || mix) && (
+        <p className="production-edit-footer hint" role="status">
+          {t(`production.edit.${editTool}.hint`)}
+        </p>
+      )}
     </section>
   );
 }

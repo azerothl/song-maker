@@ -563,25 +563,25 @@ export function redoProductionOverlay(): ProductionOverlay | null {
   return overlay;
 }
 
-export function productionIsActive(): boolean {
-  if (!overlay) return false;
-  const hasVol = Object.values(overlay.volumePointsByTrack).some(
+export function productionIsActive(current: ProductionOverlay | null = overlay): boolean {
+  if (!current) return false;
+  const hasVol = Object.values(current.volumePointsByTrack).some(
     (p) => p.length > 0,
   );
-  const hasPan = Object.values(overlay.panPointsByTrack).some(
+  const hasPan = Object.values(current.panPointsByTrack).some(
     (p) => p.length > 0,
   );
-  const hasExtraAuto = Object.values(overlay.automationLanes).some(
+  const hasExtraAuto = Object.values(current.automationLanes).some(
     (p) => p.length > 0,
   );
-  const hasFx = Object.values(overlay.effectsByTrack).some((fx) =>
+  const hasFx = Object.values(current.effectsByTrack).some((fx) =>
     fx.some((e) => e.enabled && isUiEffectKind(e.kind)),
   );
-  const hasSc = overlay.sidechainRoutes.some((r) => r.enabled);
+  const hasSc = current.sidechainRoutes.some((r) => r.enabled);
   const hasRouting =
-    overlay.buses.length > 0 ||
-    overlay.sends.length > 0 ||
-    Object.values(overlay.trackGroupIds).some((g) => Boolean(g));
+    current.buses.length > 0 ||
+    current.sends.length > 0 ||
+    Object.values(current.trackGroupIds).some((g) => Boolean(g));
   return hasVol || hasPan || hasExtraAuto || hasFx || hasSc || hasRouting;
 }
 

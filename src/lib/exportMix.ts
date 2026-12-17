@@ -4,6 +4,7 @@ import {
   type MixTrackRenderInput,
 } from "@song-maker/mix-production";
 import { api } from "./api";
+import { ensureMixArrangement } from "./musicalTime";
 import { fetchDecode } from "./playback";
 import type { TimedClipPcmRequest, TimedClipPcmResponse } from "./timedClipPcm.worker";
 import { t } from "../ui/i18n";
@@ -34,23 +35,55 @@ import {
   type PortablePackagePlan,
 } from "./projectPackage";
 
+function hasActiveRecording(track: MixDoc["tracks"][number]): boolean {
+  return track.clips.some(clip => clip.takeActive !== false && clip.sourcePath);
+}
+
+/** Restore a stored tempo only when a legacy mix needs it, without switching Studio. */
+async function withSavedTempo(
+  projectId: string,
+  mix: MixDoc,
+  overlay: ProductionOverlay | null,
+): Promise<MixDoc> {
+  if (mix.tempoMap?.length) return mix;
+  const followsTempo = mix.tracks.some(track => track.clips.some(clip =>
+    clip.takeActive !== false && clip.processingEnabled !== false && clip.followProjectTempo,
+  ));
+  const syncedDelay = Object.values(overlay?.effectsByTrack ?? {}).some(slots =>
+    slots.some(({ enabled, kind, params }) => enabled && kind === "delay" &&
+      (params.sync === true || params.sync === 1) &&
+      !(typeof params.tempoBpm === "number" && params.tempoBpm > 0)),
+  );
+  if (!followsTempo && !syncedDelay) return mix;
+
+  // open_project reads the project document; it does not change the app store.
+  const { tempoBpm } = await api.openProject(projectId);
+  return tempoBpm != null && Number.isFinite(tempoBpm) && tempoBpm > 0
+    ? ensureMixArrangement(mix, tempoBpm)
+    : mix;
+}
+
 /** Quick export can target a different project than the one open in Studio. */
 export async function exportSavedProjectWav(projectId: string): Promise<string> {
-  const mix = await api.loadMix(projectId);
-  if (!mix || (!mix.vst3MasterInsert?.enabled && !mix.tracks.some(track =>
-    track.role === "midi" || track.vst3Effects?.some(effect => effect.enabled)
-  ))) {
+  const savedMix = await api.loadMix(projectId);
+  if (!savedMix) return api.exportAudio(projectId, "wav");
+
+  // Decide from the exported project, not the one currently open in Studio.
+  const disk = await api.loadProductionOverlayDisk(projectId, savedMix.id).catch(() => null);
+  const savedOverlay = disk
+    ? normalizeProductionOverlay(disk, savedMix.id)
+    : loadProductionOverlay(savedMix.id, projectId);
+  const mix = await withSavedTempo(projectId, savedMix, savedOverlay);
+  const needsInstrumentOrPlugin = mix.vst3MasterInsert?.enabled || mix.tracks.some(
+    track => track.role === "midi" || track.vst3Effects?.some(effect => effect.enabled),
+  );
+  if (!needsInstrumentOrPlugin && !shouldUseProductionExport(mix, savedOverlay)) {
     return api.exportAudio(projectId, "wav");
   }
-
   // A MIDI-only arrangement has no WAV stems for playback_sources to resolve.
-  const sources = mix.tracks.some(track => track.clips.some(clip => clip.sourcePath))
+  const sources = mix.tracks.some(hasActiveRecording)
     ? await api.playbackSources(projectId)
     : null;
-  const disk = await api.loadProductionOverlayDisk(projectId, mix.id).catch(() => null);
-  const savedOverlay = disk
-    ? normalizeProductionOverlay(disk, mix.id)
-    : loadProductionOverlay(mix.id, projectId);
   return exportProjectAudio(projectId, "wav", mix, sources, { savedOverlay });
 }
 
@@ -87,11 +120,19 @@ export async function exportProjectAudio(
       "Pour appliquer l’effet VST3, séparez d’abord la prise en pistes dans Production.",
     );
   }
-  if (
-    (shouldUseProductionExport() || vst3Enabled || vst3TrackEnabled || midiEnabled) &&
-    mix &&
-    (midiEnabled || (sources?.mode === "stems" && sources.stems.length > 0))
-  ) {
+  const needsBake = shouldUseProductionExport(mix, options?.savedOverlay);
+  const hasStems = sources?.mode === "stems" && sources.stems.length > 0;
+  const needsPcm = needsBake || vst3Enabled || vst3TrackEnabled || midiEnabled;
+  if (needsPcm && mix) {
+    // An absent active recording must not be replaced by a generation or a silent stem.
+    const available = new Set(hasStems ? sources.stems.map(stem => stem.trackId) : []);
+    const anySolo = mix.tracks.some(track => track.solo);
+    const missing = mix.tracks.find(track =>
+      !track.mute && (!anySolo || track.solo) && hasActiveRecording(track) && !available.has(track.id),
+    );
+    if (missing) throw new Error(t("export.clips.sourceMissing", { name: missing.name }));
+  }
+  if (needsPcm && mix && (midiEnabled || hasStems)) {
     const { stems, sampleRate, renderMix } = await prepareMixRenderSources(mix, sources, score);
     const processedStems = await processTrackVst3Effects(renderMix, stems);
     const overlay = options?.savedOverlay;

@@ -19,3 +19,47 @@
   text-decoration: underline dotted;
   text-underline-position: from-font;
 }
+
+/* Keep both setup paths visible down to the desktop minimum (960 × 640).
+ * At higher zoom, allow the whole form to scroll rather than clipping controls. */
+.fl-card-setup .fl-head {
+  align-items: center;
+}
+
+.fl-card-setup .fl-size {
+  white-space: nowrap;
+}
+
+@media (min-width: 900px) {
+  .fl-card-setup .fl-grid {
+    grid-template-columns: 1fr 1.15fr;
+  }
+
+  .fl-card-setup .fl-foot {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .fl-card-setup .fl-actions {
+    align-items: flex-end;
+    max-width: 38%;
+  }
+}
+
+@media (max-width: 899px), (max-height: 599px) {
+  .fl-card-setup.fl-card:has(.fl-foot) {
+    overflow: auto;
+  }
+
+  .fl-card-setup .fl-head {
+    flex-wrap: wrap;
+  }
+
+  .fl-card-setup .fl-scroll-shell {
+    flex: none;
+  }
+
+  .fl-card-setup .fl-btn {
+    white-space: normal;
+  }
+}

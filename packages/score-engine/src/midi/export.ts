@@ -1,3 +1,4 @@
+import { assembleSmf, tonicModeToSf } from "./smf.js";
 import { INTERNAL_PPQ } from "../constants.js";
 import type { MidiControllerEvent, NoteEvent, ScoreDocument } from "../types/score-document.js";
 
@@ -7,11 +8,6 @@ import type { MidiControllerEvent, NoteEvent, ScoreDocument } from "../types/sco
  */
 export function exportScoreDocumentToMidi(doc: ScoreDocument): Uint8Array {
   const ppq = doc.ppq || INTERNAL_PPQ;
-  const header: number[] = [];
-  header.push(...[0x4d, 0x54, 0x68, 0x64]);
-  const trackCount = 1 + Math.max(1, doc.voices.length);
-  header.push(...u32(6), ...u16(1), ...u16(trackCount), ...u16(ppq));
-
   const tracks: number[][] = [];
   tracks.push(buildConductorTrack(doc));
 
@@ -23,11 +19,7 @@ export function exportScoreDocumentToMidi(doc: ScoreDocument): Uint8Array {
     });
   }
 
-  const parts: number[] = [...header];
-  for (const track of tracks) {
-    parts.push(...[0x4d, 0x54, 0x72, 0x6b], ...u32(track.length), ...track);
-  }
-  return Uint8Array.from(parts);
+  return assembleSmf(1, ppq, tracks);
 }
 
 function buildConductorTrack(doc: ScoreDocument): number[] {
@@ -85,10 +77,11 @@ function buildNoteTrack(
   channel: number,
 ): number[] {
   const events: { tick: number; bytes: number[] }[] = [];
-  const nameBytes = [...name].map((c) => c.charCodeAt(0) & 0x7f).slice(0, 32);
+  // Mirror the UTF-8 reader; SMF lengths count bytes and use VLQ encoding.
+  const nameBytes = new TextEncoder().encode(name);
   events.push({
     tick: 0,
-    bytes: [0xff, 0x03, nameBytes.length, ...nameBytes],
+    bytes: [0xff, 0x03, ...writeVarLen(nameBytes.length), ...nameBytes],
   });
 
   for (const controller of controllers) {
@@ -141,58 +134,14 @@ function encodeTrackEvents(events: { tick: number; bytes: number[] }[]): number[
   let lastTick = 0;
   for (const e of sorted) {
     const delta = Math.max(0, e.tick - lastTick);
-    track.push(...writeVarLen(delta), ...e.bytes);
+    track.push(...writeVarLen(delta));
+    for (const byte of e.bytes) track.push(byte);
     lastTick = e.tick;
   }
   track.push(0x00, 0xff, 0x2f, 0x00);
   return track;
 }
 
-function tonicModeToSf(tonic: string, mode: "major" | "minor"): number {
-  const majors: Record<string, number> = {
-    C: 0,
-    G: 1,
-    D: 2,
-    A: 3,
-    E: 4,
-    B: 5,
-    "F#": 6,
-    "C#": 7,
-    F: -1,
-    Bb: -2,
-    Eb: -3,
-    Ab: -4,
-    Db: -5,
-    Gb: -6,
-    Cb: -7,
-  };
-  const minors: Record<string, number> = {
-    A: 0,
-    E: 1,
-    B: 2,
-    "F#": 3,
-    "C#": 4,
-    "G#": 5,
-    "D#": 6,
-    "A#": 7,
-    D: -1,
-    G: -2,
-    C: -3,
-    F: -4,
-    Bb: -5,
-    Eb: -6,
-    Ab: -7,
-  };
-  const table = mode === "minor" ? minors : majors;
-  return table[tonic] ?? 0;
-}
-
-function u16(n: number): number[] {
-  return [(n >> 8) & 0xff, n & 0xff];
-}
-function u32(n: number): number[] {
-  return [(n >> 24) & 0xff, (n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff];
-}
 function writeVarLen(value: number): number[] {
   const buffer: number[] = [];
   let v = value;

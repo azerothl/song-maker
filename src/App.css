@@ -10100,6 +10100,58 @@ details[open] > summary {
   gap: 0.25rem;
 }
 
+/* Let the settings scroll instead of clipping the transport below the dock. */
+.production-workspace-studio .production-chrome-stack:has(.record-panel) {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  max-height: 100%;
+  overflow-y: auto;
+}
+
+.production-workspace-studio .record-panel {
+  margin: 0;
+  padding-block: 0;
+  min-height: min(12rem, 32vh);
+  max-height: 53vh;
+  overflow-y: auto;
+  scroll-padding-block: 3.5rem;
+  background: var(--bg1);
+  border: 1px solid var(--line);
+}
+
+.production-workspace-studio .record-panel > * {
+  flex: none;
+}
+
+.production-workspace-studio .record-panel-header,
+.production-workspace-studio .record-actions {
+  position: sticky;
+  z-index: 1;
+  background: var(--bg1);
+  padding-block: 0.55rem;
+}
+
+.production-workspace-studio .record-panel-header {
+  top: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.production-workspace-studio .record-actions {
+  bottom: 0;
+  border-top: 1px solid var(--line);
+}
+
+.record-actions {
+  align-items: center;
+}
+
+.record-actions .record-vu {
+  flex: 1 1 6rem;
+  min-width: 4rem;
+  background: var(--bg0);
+}
+
 .production-workspace-studio .production-main-toolbar {
   min-height: var(--control-height);
   gap: 0.25rem 0.4rem;
@@ -10567,6 +10619,11 @@ details[open] > summary {
   background-image: linear-gradient(to right, var(--line) 1px, transparent 1px);
   background-size: 12.5% 100%;
   text-align: center;
+}
+
+.studio-empty-actions {
+  justify-content: center;
+  margin-top: 0.4rem;
 }
 
 .studio-empty-lane-content > strong {

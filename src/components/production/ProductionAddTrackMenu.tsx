@@ -12,7 +12,7 @@ type Props = {
   importingAudio: boolean;
   recordOpen: boolean;
   onImport: () => void;
-  onToggleRecord: () => void;
+  onOpenRecord: (trigger: HTMLButtonElement | null) => void;
   onAddMidiTrack?: () => void;
   onAddInstrumentalPart?: () => void;
 };
@@ -22,7 +22,7 @@ export function ProductionAddTrackMenu({
   importingAudio,
   recordOpen,
   onImport,
-  onToggleRecord,
+  onOpenRecord,
   onAddMidiTrack,
   onAddInstrumentalPart,
 }: Props) {
@@ -150,7 +150,11 @@ export function ProductionAddTrackMenu({
                   className="btn"
                   disabled={busy}
                   aria-expanded={recordOpen}
-                  onClick={() => { closeDialog(); onToggleRecord(); }}
+                  onClick={() => {
+                    // Move focus into the recorder, not back to the menu trigger.
+                    setOpen(false);
+                    onOpenRecord(triggerRef.current);
+                  }}
                 >
                   {t("production.addTrack.audioRecord")}
                 </button>

@@ -2,8 +2,8 @@ use super::separation::read_separation_info;
 use super::{push_undo, AppState};
 use crate::library::{load_project, project_folder, save_project};
 use crate::mix::{
-    downsample_wav_bit_depth, export_flac_with_bit_depth, export_mp3_with_bitrate, render_mix,
-    write_export_json_with_warnings, write_interleaved_f32_wav,
+    downsample_wav_bit_depth, export_flac_with_bit_depth, export_mp3_with_bitrate,
+    render_export_mix, write_export_json_with_warnings, write_interleaved_f32_wav,
 };
 use crate::models::*;
 use crate::paths::{
@@ -846,7 +846,12 @@ fn export_audio_inner(
         let mix: MixDoc =
             serde_json::from_str(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
-        render_mix(&mix, &folder, &wav_primary)?
+        render_export_mix(
+            &mix,
+            &folder,
+            doc.active_generation_id.as_deref(),
+            &wav_primary,
+        )?
     } else if let Some(gen_id) = &doc.active_generation_id {
         let src = folder.join("generations").join(gen_id).join("audio.wav");
         std::fs::copy(&src, &wav_primary).map_err(|e| e.to_string())?;

@@ -14,6 +14,7 @@ import {
   getProductionTempoBpm,
   getProductionToolkit,
   productionIsActive,
+  type ProductionOverlay,
 } from "./productionState";
 
 export type { DecodedStem };
@@ -59,6 +60,10 @@ export async function decodeMixStems(
       const paths = stem.sourcePaths;
       const track = mix.tracks.find(t => t.id === stem.trackId);
       const active = track?.clips.filter(c => c.takeActive !== false && c.sourcePath) ?? [];
+      // A stale playback snapshot may still include a now-inactive recording.
+      if (options?.prepareExport && !active.length && track?.clips.some(c => c.sourcePath)) {
+        continue;
+      }
       if (!paths || !active.length) {
         stems.push({ trackId: stem.trackId, ...await decodeStemFile(ctx, stem.path) });
         continue;
@@ -129,6 +134,14 @@ export function float32ToLeBytes(pcm: Float32Array): number[] {
   return Array.from(float32ToLeBuffer(pcm));
 }
 
-export function shouldUseProductionExport(): boolean {
-  return productionIsActive();
+/** undefined uses the current Studio state; null means a saved project without an overlay. */
+export function shouldUseProductionExport(
+  mix?: MixDoc | null,
+  savedOverlay?: ProductionOverlay | null,
+): boolean {
+  return productionIsActive(savedOverlay) || mixNeedsClipProcessingBakeCore(
+    mix,
+    savedOverlay === undefined ? getProductionTempoBpm() : null,
+    "export",
+  );
 }
