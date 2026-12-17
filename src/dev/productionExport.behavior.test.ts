@@ -139,3 +139,71 @@ it("exports the saved project's automation and selected take after a reload", as
     await stopCaptureViteServer(server);
   }
 });
+
+it("quick WAV export uses the saved project's tempo when the mix has no tempo map", async () => {
+  const server = await startCaptureViteServer(0);
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 960, height: 640 } });
+    await page.addInitScript("window.__name = target => target");
+    await page.goto(`http://127.0.0.1:${server.config.server.port}/projects-capture.html`);
+    const row = page.locator("tbody tr").filter({ hasText: "Projet vide" });
+    await row.waitFor();
+    await page.evaluate(async (audio) => {
+      const statePath = "/src/lib/productionState.ts";
+      const apiPath = "/src/lib/api.ts";
+      const state = await import(statePath);
+      const { api } = await import(apiPath) as typeof import("../lib/api");
+      state.setProductionProjectScope("other");
+      state.setProductionTempoBpm(60);
+      const clip = {
+        id: "a", trackId: "voice", sourcePath: "a", sourceSha256: "",
+        startMs: 0, offsetMs: 0, durationMs: 10, gainDb: 0, fadeInMs: 0, fadeOutMs: 0,
+      };
+      const mix: MixDoc = {
+        schema: "songmaker.mix", schemaVersion: 1, id: "mix", separationId: "",
+        sampleRate: 48_000, masterGainDb: 0, peakCeilingDb: 0, tempoMap: [],
+        tracks: [{
+          id: "voice", name: "Voice", role: "user", gainDb: 0, pan: -1,
+          mute: false, solo: false, locked: false, aiSeparated: false, clips: [clip],
+        }],
+      };
+      const before = JSON.stringify(mix);
+      const reads: string[] = [];
+      Object.assign(api, {
+        openProject: async (id: string) => {
+          reads.push(id);
+          return { tempoBpm: 120 };
+        },
+      });
+      api.loadMix = async () => mix;
+      api.playbackSources = async () => ({ mode: "stems", label: "Voice", stems: [
+        { trackId: "voice", role: "user", name: "Voice", path: audio },
+      ] });
+      api.loadProductionOverlayDisk = async () => ({
+        mixId: "mix", effectsByTrack: { voice: [{
+          id: "echo", kind: "delay", enabled: true,
+          params: { sync: true, division: "1/4", tempoBpm: 0, delayMs: 350, mix: 1, feedback: 0 },
+        }] },
+      });
+      api.exportPcmAudio = async (_, { pcmLe }) => {
+        const samples = new Float32Array(Uint8Array.from(pcmLe).buffer);
+        document.body.dataset.probe = JSON.stringify({
+          frame: samples.findIndex(x => x !== 0) / 2, reads,
+          unchanged: before === JSON.stringify(mix), studioTempo: state.getProductionTempoBpm(),
+        });
+        return "rendered";
+      };
+    }, wavUrl(0.25));
+    await row.locator(".row-actions button").first().press("Enter");
+    await page.getByRole("button", { name: /^(Exporter|Export)$/ }).press("Enter");
+    const result = await page.locator("body[data-probe]").getAttribute("data-probe", { timeout: 5000 });
+    // 1/4 at 120 BPM = 500 ms, not the free delay (350 ms) or the open studio (1000 ms).
+    assert.deepEqual(JSON.parse(result!), {
+      frame: 24_000, reads: ["empty-project"], unchanged: true, studioTempo: 60,
+    });
+  } finally {
+    await browser.close();
+    await stopCaptureViteServer(server);
+  }
+});

@@ -4,6 +4,7 @@ import {
   type MixTrackRenderInput,
 } from "@song-maker/mix-production";
 import { api } from "./api";
+import { ensureMixArrangement } from "./musicalTime";
 import { fetchDecode } from "./playback";
 import type { TimedClipPcmRequest, TimedClipPcmResponse } from "./timedClipPcm.worker";
 import { t } from "../ui/i18n";
@@ -38,16 +39,41 @@ function hasActiveRecording(track: MixDoc["tracks"][number]): boolean {
   return track.clips.some(clip => clip.takeActive !== false && clip.sourcePath);
 }
 
+/** Restore a stored tempo only when a legacy mix needs it, without switching Studio. */
+async function withSavedTempo(
+  projectId: string,
+  mix: MixDoc,
+  overlay: ProductionOverlay | null,
+): Promise<MixDoc> {
+  if (mix.tempoMap?.length) return mix;
+  const followsTempo = mix.tracks.some(track => track.clips.some(clip =>
+    clip.takeActive !== false && clip.processingEnabled !== false && clip.followProjectTempo,
+  ));
+  const syncedDelay = Object.values(overlay?.effectsByTrack ?? {}).some(slots =>
+    slots.some(({ enabled, kind, params }) => enabled && kind === "delay" &&
+      (params.sync === true || params.sync === 1) &&
+      !(typeof params.tempoBpm === "number" && params.tempoBpm > 0)),
+  );
+  if (!followsTempo && !syncedDelay) return mix;
+
+  // open_project reads the project document; it does not change the app store.
+  const { tempoBpm } = await api.openProject(projectId);
+  return tempoBpm != null && Number.isFinite(tempoBpm) && tempoBpm > 0
+    ? ensureMixArrangement(mix, tempoBpm)
+    : mix;
+}
+
 /** Quick export can target a different project than the one open in Studio. */
 export async function exportSavedProjectWav(projectId: string): Promise<string> {
-  const mix = await api.loadMix(projectId);
-  if (!mix) return api.exportAudio(projectId, "wav");
+  const savedMix = await api.loadMix(projectId);
+  if (!savedMix) return api.exportAudio(projectId, "wav");
 
   // Decide from the exported project, not the one currently open in Studio.
-  const disk = await api.loadProductionOverlayDisk(projectId, mix.id).catch(() => null);
+  const disk = await api.loadProductionOverlayDisk(projectId, savedMix.id).catch(() => null);
   const savedOverlay = disk
-    ? normalizeProductionOverlay(disk, mix.id)
-    : loadProductionOverlay(mix.id, projectId);
+    ? normalizeProductionOverlay(disk, savedMix.id)
+    : loadProductionOverlay(savedMix.id, projectId);
+  const mix = await withSavedTempo(projectId, savedMix, savedOverlay);
   const needsInstrumentOrPlugin = mix.vst3MasterInsert?.enabled || mix.tracks.some(
     track => track.role === "midi" || track.vst3Effects?.some(effect => effect.enabled),
   );
